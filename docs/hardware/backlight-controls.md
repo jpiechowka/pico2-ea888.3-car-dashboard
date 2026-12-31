@@ -68,10 +68,11 @@ come from the shared catalogue/resolver.
 
 The shared LED controller selects independent normal/warning Off, Solid, Blink
 or Breathe patterns from the last completed scene. Defaults remain green and
-red blinking with the completed popup phase; synchronized Blink never runs
-ahead of that phase. Other timing uses a monotonic selection epoch. Reduced
+red blinking with the completed popup phase. Only a lit Dashboard warning
+supplies that phase. Popup-free indications use the editable period and
+on-time from a monotonic selection epoch. Reduced
 motion makes breathing solid. Brightness and RGB565 colours scale each channel
-independently into0..10000 light duty.
+independently into 0 through 10,000 light duty.
 
 Qualified active/latching state comes from the same warning eligibility query
 as presentation. Acknowledged/snoozed active conditions retain indication.

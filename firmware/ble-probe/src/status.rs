@@ -1,10 +1,9 @@
-//! Probe-only RGB policy. One atomic word prevents activity publication from
+//! Probe RGB publication and active-low pin adapter. One atomic word prevents activity publication from
 //! overwriting a concurrent fault. Only core1's Y recovery clears the latch.
 #[cfg(not(target_os = "none"))]
 use core::borrow::Borrow;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use dashboard_core::ble::termination::normal_reason;
 #[cfg(test)]
 use dashboard_core::discovery::ErrorLatch;
 use dashboard_core::discovery::{
@@ -12,48 +11,27 @@ use dashboard_core::discovery::{
     AdFields,
     Event,
     FaultLatch,
-    InfoValue,
     Input,
     Probe,
-    ProbeError,
-    RadioPhase,
-    ReadResult,
+    ProbeActivity,
     ReportKind,
     Request,
     capture_ui as cap,
-    collection,
-    identity,
-    info_length_valid,
+    evidence_lost,
+    inspection_failed,
 };
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
-/// Activity bit for a fully clean live inspection, never a saved capture.
-const CLEAN: u32 = 1 << 4;
-/// Activity bit while a capture storage request awaits completion.
-const CAPTURE: u32 = 1 << 5;
 /// Nine fault-category bits retained independently from activity publication.
 const ERRORS: u32 = 0x0001_FF00;
 /// Encoded first-fault identity; later faults add bits without replacing it.
 const FIRST: u32 = 0x00F0_0000;
-/// Scan/advertisement faults use a slower red blink than terminal failure.
-const SCAN_ERRORS: u32 = u32::from_le_bytes({
-    let [low, high] = (Fault::Scan.bit() | Fault::Advertisement.bit()).to_le_bytes();
-    [0, low, high, 0]
-});
-
-/// Returns the four-bit status code for `phase`, independent of Rust's enum representation.
-const fn phase_code(phase: RadioPhase) -> u32 {
-    match phase {
-        RadioPhase::Starting => 0,
-        RadioPhase::Scanning => 1,
-        RadioPhase::Paused => 2,
-        RadioPhase::Stopping => 3,
-        RadioPhase::Connecting => 4,
-        RadioPhase::Discovering => 5,
-        RadioPhase::Disconnecting => 6,
-        RadioPhase::Fault => 7,
-    }
+/// Returns fault evidence from the same atomic `word` as activity. Invalid
+/// encodings cannot be interpreted as clean or change a saved fault source.
+fn decode_faults(word: u32) -> Option<FaultLatch> {
+    let [_, low, packed, _] = word.to_le_bytes();
+    FaultLatch::from_parts(u16::from_le_bytes([low, packed & 1]), packed >> 4)
 }
 
 pub(crate) use dashboard_core::discovery::Fault;
@@ -79,14 +57,14 @@ pub(crate) fn update_word<Change>(
 
 /// Atomic phase/activity/fault word read by the sole RGB supervisor.
 pub(crate) struct Status {
-    /// Low phase bits, clean/capture flags, cumulative fault bits and first fault.
+    /// Low activity byte, cumulative fault bits and first fault.
     word: AtomicU32,
 }
 impl Status {
-    /// Returns Starting activity with no clean flag or retained fault.
+    /// Returns Working activity without a retained fault.
     pub(crate) const fn new() -> Self {
         Self {
-            word: AtomicU32::new(phase_code(RadioPhase::Starting)),
+            word: AtomicU32::new(u32::from_le_bytes([ProbeActivity::Working.code(), 0, 0, 0])),
         }
     }
 
@@ -109,7 +87,10 @@ impl Status {
 
     /// Atomic clear also removes the old green activity. A fault linearized
     /// after this operation survives every subsequent activity update.
-    fn recover(&self) { self.word.store(phase_code(RadioPhase::Stopping), Ordering::Relaxed); }
+    fn recover(&self) {
+        self.word
+            .store(u32::from(ProbeActivity::Working.code()), Ordering::Relaxed);
+    }
 
     /// Host-test convenience applying live `input` at boot-relative `now_ms` to `model`, clearing the
     /// latch only for Recover and then observing resulting faults.
@@ -229,42 +210,23 @@ impl Status {
         &self,
         model: &Probe,
     ) {
-        let inspection = &model.state().inspection;
-        if model.state().error != ProbeError::None
-            || model.state().failure.is_some()
-            || inspection.malformed != 0
-            || inspection.values.iter().any(|reading| !valid_read(reading))
-            || inspection.collection.as_ref().is_some_and(|collection| {
-                collection.summary().fault.is_some()
-                    || (collection.summary().ended_at_ms.is_some() && !collection.successful())
-            })
-            || inspection.identity.as_ref().is_some_and(|identity| {
-                identity.metadata().fault.is_some()
-                    || (identity.metadata().ended_at_ms.is_some() && !identity.successful())
-                    || identity
-                        .metadata()
-                        .vendor_values
-                        .iter()
-                        .flatten()
-                        .any(|reading| reading.result != ReadResult::Ok || reading.failure.is_some())
-            })
-        {
+        if inspection_failed(model) {
             self.record(Fault::Probe);
         }
-        if model.state().catalog.overflow_reports() != 0
-            || inspection.omitted != 0
-            || inspection.values.iter().any(|reading| reading.value.truncated)
-            || inspection.identity.as_ref().is_some_and(|identity| {
-                identity
-                    .metadata()
-                    .vendor_values
-                    .iter()
-                    .flatten()
-                    .any(|reading| reading.value.truncated)
-                    || (identity.metadata().ended_at_ms.is_some() && identity.raw_incomplete())
-            })
-        {
+        if evidence_lost(model) {
             self.record(Fault::Capacity);
+        }
+    }
+
+    /// Check the owner deadline at boot-relative `now_ms` milliseconds before
+    /// `ui` consumes an input, tick or queued reply. Hidden timeouts also latch once.
+    pub(crate) fn check_owner(
+        &self,
+        ui: &mut cap::CaptureUi,
+        now_ms: u64,
+    ) {
+        if ui.expire_operation(now_ms) {
+            self.record(Fault::Storage);
         }
     }
 
@@ -277,6 +239,7 @@ impl Status {
         now_ms: u64,
         context: cap::Context,
     ) -> Option<cap::Action> {
+        self.check_owner(ui, now_ms);
         let action = ui.input(input, now_ms, context);
         self.observe_capture(ui);
         action
@@ -289,6 +252,7 @@ impl Status {
         ui: &mut cap::CaptureUi,
         now_ms: u64,
     ) -> Option<cap::Action> {
+        self.check_owner(ui, now_ms);
         let action = ui.tick(now_ms);
         self.observe_capture(ui);
         action
@@ -296,6 +260,7 @@ impl Status {
 
     /// Applies `completion` only if `id` still matches the pending request in
     /// `ui`; stale results do not latch their errors or alter the accepted screen.
+    /// A malformed current reply latches immediately, retaining the owner's fence.
     /// Byte-lease return is handled separately and must occur even for stale IDs.
     pub(crate) fn capture_complete(
         &self,
@@ -303,12 +268,13 @@ impl Status {
         id: cap::RequestId,
         completion: &cap::Completion,
     ) {
-        if ui.complete_ref(id, completion) {
-            if let Some(error) = completion.error() {
-                self.capture_error(error);
-            }
-            self.observe_capture(ui);
+        if ui.pending() != Some(id) {
+            return;
         }
+        if !ui.complete_ref(id, completion) || completion.storage_fault() {
+            self.record(Fault::Storage);
+        }
+        self.observe_capture(ui);
     }
 
     /// Latches storage faults from `ui` error state or blocked/corrupt slot rows;
@@ -320,17 +286,7 @@ impl Status {
         if let cap::Screen::Error(error) = ui.screen() {
             self.capture_error(error);
         }
-        if ui.screen() == cap::Screen::Slots
-            && ui.slots().iter().any(|slot| {
-                matches!(
-                    slot,
-                    cap::Slot::Corrupt
-                        | cap::Slot::Unsupported
-                        | cap::Slot::Unavailable
-                        | cap::Slot::SavedBlocked { generation: _ }
-                )
-            })
-        {
+        if ui.screen() == cap::Screen::Slots && ui.slots().iter().any(|slot| slot.storage_fault()) {
             self.record(Fault::Storage);
         }
     }
@@ -341,11 +297,7 @@ impl Status {
         &self,
         error: cap::UiError,
     ) {
-        // These are expected admission rejections, not a failed I/O operation.
-        if !matches!(
-            error,
-            cap::UiError::Empty | cap::UiError::NoPeer | cap::UiError::Busy | cap::UiError::ConfirmationExpired
-        ) {
+        if error.storage_fault() {
             self.record(Fault::Storage);
         }
     }
@@ -382,13 +334,7 @@ impl Status {
         model: &Probe,
         ui: &cap::CaptureUi,
     ) {
-        let activity = phase_code(model.state().phase)
-            | if ui.screen() == cap::Screen::Live && clean_probe(model) {
-                CLEAN
-            } else {
-                0
-            }
-            | if ui.pending().is_some() { CAPTURE } else { 0 };
+        let activity = u32::from(ProbeActivity::capture(model, ui).code());
         // No associated non-atomic data is read by the consumer.
         update_word(&self.word, |word| (word & (ERRORS | FIRST)) | activity);
     }
@@ -405,29 +351,15 @@ impl Status {
         terminal_fault: bool,
     ) -> [bool; 3] {
         let word = self.word.load(Ordering::Relaxed);
-        if terminal_fault || word & 15 == phase_code(RadioPhase::Fault) {
-            return [now_ms.rem_euclid(250) >= 125, true, true];
-        }
-        if word & ERRORS & !SCAN_ERRORS != 0 {
-            return [false, true, true];
-        }
-        if word & SCAN_ERRORS != 0 {
-            return [now_ms.rem_euclid(1000) >= 500, true, true];
-        }
-        if word & CAPTURE != 0 {
-            return [false, true, false];
-        }
-        if word & 15 == phase_code(RadioPhase::Scanning) {
-            return [true, true, false];
-        }
-        if word & 15 == phase_code(RadioPhase::Paused) {
-            return if word & CLEAN != 0 {
-                [true, false, true]
-            } else {
-                [false, false, true]
-            };
-        }
-        [true, true, now_ms.rem_euclid(1000) >= 500]
+        let Some(faults) = decode_faults(word) else {
+            // Corrupt local state cannot suppress the terminal indication.
+            return ProbeActivity::Terminal
+                .rgb_at(FaultLatch::EMPTY, true, now_ms)
+                .map(|on| !on);
+        };
+        ProbeActivity::from_code(word.to_le_bytes()[0])
+            .rgb_at(faults, terminal_fault, now_ms)
+            .map(|on| !on)
     }
 
     /// Returns the coherent first cause and mask from a single relaxed read.
@@ -436,11 +368,7 @@ impl Status {
     /// Detects a nonempty atomic encoding with an invalid first source or mask.
     pub(crate) fn fault_latch(&self) -> FaultLatch {
         let word = self.word.load(Ordering::Relaxed);
-        let [_, low, packed, _] = word.to_le_bytes();
-        let mask = u16::from_le_bytes([low, packed & 1]);
-        if mask != 0
-            && let Some(latch) = FaultLatch::from_parts(mask, packed >> 4)
-        {
+        if let Some(latch) = decode_faults(word) {
             return latch;
         }
         assert!(word & (ERRORS | FIRST) == 0, "atomic fault evidence invariant");
@@ -450,60 +378,4 @@ impl Status {
     #[cfg(test)]
     /// Returns the legacy coarse category of the same atomic fault snapshot.
     pub(crate) fn error_latch(&self) -> ErrorLatch { self.fault_latch().category() }
-}
-
-/// Returns whether `model` records a selected-peer live inspection with every
-/// stage complete, acknowledged normal cleanup, matching termination evidence,
-/// valid bounded values and link/timing metadata.
-///
-/// Saved data cannot satisfy this.
-/// The identity image additionally requires a complete fault-free INFO session;
-/// collection additionally requires all 28 complete positive replies and actual
-/// cleanup. Standard inventory alone never establishes either success.
-fn clean_probe(model: &Probe) -> bool {
-    let inspection = &model.state().inspection;
-    !model.cancel_collection()
-        && model
-            .state()
-            .request
-            .action
-            .peer()
-            .is_some_and(|peer| model.selected_device().is_some_and(|device| device.peer == peer))
-        && model.state().error == ProbeError::None
-        && model.state().failure.is_none()
-        && inspection.complete
-        && inspection.cleanup_complete
-        && normal_reason(inspection.disconnect_reason)
-        && model.state().failure_context.local_error.is_none()
-        && model
-            .state()
-            .failure_context
-            .disconnect_reason
-            .is_none_or(|code| Some(code) == inspection.disconnect_reason)
-        && inspection.stages.iter().all(|&done| done)
-        && inspection.omitted == 0
-        && inspection.malformed == 0
-        && inspection.link.is_some_and(|link| link.att_mtu.is_some())
-        && inspection
-            .started_at_ms
-            .zip(inspection.ended_at_ms)
-            .is_some_and(|(start, end)| end >= start)
-        && inspection
-            .values
-            .iter()
-            .all(|reading| valid_read(reading) && !reading.value.truncated)
-        && (!model.state().identity_mode || inspection.identity.as_ref().is_some_and(identity::Evidence::successful))
-        && (!matches!(model.state().request.action, Action::Collect(_))
-            || inspection
-                .collection
-                .as_ref()
-                .is_some_and(collection::Evidence::successful))
-}
-
-/// Returns whether `value` succeeded without failure and has the allowed byte
-/// length for its standard UUID; truncation is checked separately by callers.
-fn valid_read(value: &InfoValue) -> bool {
-    value.result == ReadResult::Ok
-        && value.failure.is_none()
-        && info_length_valid(value.uuid, value.value.as_slice().len())
 }

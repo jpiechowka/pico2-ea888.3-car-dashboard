@@ -6,7 +6,7 @@ This implements approved decision 2. Normal and warning operation have independe
 
 Each pattern stores a native RGB565 colour, brightness from 0 through 100 percent, pattern kind, period from 200 through 10,000 milliseconds and blink on-time from 10 through 90 percent. Colours use the existing #RRGGBB editor and show the quantized result. LED colours have no text-contrast requirement; Off, zero brightness and black are valid explicit choices. Hidden timing fields remain bounded so switching pattern cannot activate malformed values.
 
-Normal defaults: Solid, #00FF00, 100 percent. Warning defaults: Blink, #FF0000, 100 percent, 400 ms period, 50 percent on-time. A warning option synchronizes Blink to the completed popup phase; it defaults on. Independent timing applies when synchronization is disabled or a background-warning policy has no visible popup to follow. The editor explains this distinction and disables irrelevant controls without deleting their stored values.
+Normal defaults to solid green (#00FF00) at 100 percent. Warning defaults to blinking red (#FF0000) at 100 percent with a 400 ms period and 50 percent on-time. Synchronization defaults on. Only a lit Dashboard popup supplies the completed blink phase. Otherwise the pattern uses its own timing, including during enabled startup and background indications. Studio keeps both timing controls editable for Blink even with synchronization on. Breathe uses only period. Off and Solid retain both values. Invalid input remains repairable.
 
 Separate switches allow active warnings to remain indicated during Dashboard feedback, on Debug, on Logs, and with the backlight off. All default off. The off-screen switch is a prerequisite when the backlight is off; the applicable page/feedback switch must also permit a hidden warning. With no warning selected by the policy, use the normal pattern. Warning Off means no LED light while a warning is selected, not a return to the normal colour.
 
@@ -14,7 +14,7 @@ Warnings use existing source, freshness, applicability and configured view-scope
 
 ## Presentation and time
 
-The presented-frame tracker captures page, visible overlay and eligible-warning state with the submitted FrameToken. A matching completion commits that state. Wrong, duplicate or superseded completions cannot change the LED. An unchanged scene can update its equivalent presentation without inventing a transfer. A pending page transition must not prematurely change the LED to the destination page's policy.
+The presented-frame tracker captures page, visible overlay and eligible-warning state with the submitted FrameToken. A matching completion commits that state. Wrong, duplicate or superseded completions cannot change the LED. An unchanged scene must match the completed metadata. Debug and Logs discard stray warning popup phase and acknowledgment metadata while preserving independent eligibility. A pending page transition keeps the prior completed policy. See the [state audit](../validation/led-state-audit.md).
 
 The pure controller computes three light-duty values from 0 through 10,000. Its animation epoch changes when normal/warning selection changes, not on every frame. Repeated timestamps are stable; regressed timestamps preserve the last output and cannot reset an epoch. Large gaps use bounded modulo arithmetic, never a catch-up loop. Blink starts on. Breathe uses a bounded integer smoothstep over a triangular phase, avoiding floating point and allocation. The same elapsed time yields the same duty regardless of repaint frequency.
 
@@ -28,7 +28,7 @@ Use TOP 9,999, divider 1, phase-correct disabled and inverted outputs. With inve
 
 Do not use PWM Drop or disabling a slice as the LED off operation: the HAL disconnects pads with pull-down, which is unsuitable as an active-low off policy. Do not change regulator, display clocks or backlight algorithms in this stage.
 
-The shared controller, owned PWM adapter and Studio RGB indicator panel are integrated in the v4 release. Physical colour, carrier and startup validation remain pending. Integer conversion and smoothstep use nearest rounding with ties upward.
+The [Studio RGB panel](../images/gallery/studio/indicator-timing.png) configures the shared controller. Firmware applies the resulting duty through the owned PWM adapter. Physical colour, carrier and startup validation remain pending. Integer conversion and smoothstep use nearest rounding with ties upward.
 
 ## Verification
 

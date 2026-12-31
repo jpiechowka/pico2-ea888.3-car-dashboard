@@ -266,11 +266,13 @@ insufficient.
 D2 LED settings contain independent normal/warning `kind`, `color`,
 `brightness_percent`, `period_ms`, `on_percent` patterns and
 `sync_warning_blink`, `during_feedback`, `on_debug`, `on_logs`, `backlight_off`
-switches. Kind isOff/Solid/Blink/Breathe; brightness0–100, period200–10000ms,
-on-time10–90, including hidden timing. Default normal isSolid green100%,
-default warningBlink red100% with400ms/50%; sync defaults true, background
-switches false. Both patterns store400ms/50% timing by default. LED colours
-have no contrast requirement; Off, black and zero brightness remain valid.
+switches. Patterns are Off, Solid, Blink and Breathe. Bounds are 0–100%
+brightness, 200–10,000 ms period and 10–90% on-time, including stored
+inactive timing. Defaults are Solid green and Blink red at 100% brightness.
+Both store 400 ms and 50% on-time. Synchronization defaults on and background
+switches default off. Blink retains editable independent timing for use
+without a lit warning popup. LED colours have no contrast requirement.
+Off, black and zero brightness remain valid.
 
 Version4 standalone JSON was compact; field names, strictness and human colour
 strings are preserved. Frozen v1/v2/v3/v4 import schemas retain their original

@@ -268,13 +268,7 @@ async fn ui_listing(
                 }
             }
         };
-        if matches!(
-            *out,
-            ui::Slot::Corrupt
-                | ui::Slot::Unsupported
-                | ui::Slot::Unavailable
-                | ui::Slot::SavedBlocked { generation: _ }
-        ) {
+        if out.storage_fault() {
             bridge::STATUS.record(Fault::Storage);
         }
     }

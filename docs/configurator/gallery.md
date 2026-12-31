@@ -99,9 +99,13 @@ Tap/hold and encoder actions are per screen. A fixed two-second Y hold restores 
 
 ### Choose normal and warning indication
 
-[![Studio: choose normal and warning indication](../images/gallery/studio/indicator.jpg)](../images/gallery/studio/indicator.jpg)
+[![Studio: synchronized Blink with editable background timing](../images/gallery/studio/indicator-timing.png)](../images/gallery/studio/indicator-timing.png)
 
-Configure normal and warning colours/patterns. During startup, warning text can wait while the LED indicates attention; hidden warnings cannot be acknowledged. Reduced motion holds Breathe solid and preserves explicit Blink.
+Configure normal and warning colours and patterns. A synchronized Blink follows the lit warning popup. You can still edit the timing for startup and background indication. Hidden warnings cannot be acknowledged. Reduced motion holds Breathe solid and preserves explicit Blink.
+
+The [indicator capture](../images/gallery/studio/indicator-timing.json) uses the
+production editor in an isolated browser. The prior [full Device view](../images/gallery/studio/indicator.jpg)
+predates the timing-control correction.
 
 ### Configure qualified warnings
 

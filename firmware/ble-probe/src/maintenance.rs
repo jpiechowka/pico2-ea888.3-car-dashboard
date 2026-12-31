@@ -195,10 +195,9 @@ pub(crate) async fn run<E>(operation: impl FnOnce(Request) -> Result<(), E>) -> 
         match GATE.lock(|gate| gate.borrow_mut().resumed(Instant::now().as_millis())) {
             Ok(true) => break,
             Ok(false) => Timer::after_millis(1).await,
-            Err(error) => {
-                probe_log!(error, "probe.flash resume failed {=str}; watchdog recovery", error.label());
-                pending::<()>().await;
-            }
+            // A failed resume is terminal even before the watchdog's maintenance
+            // allowance expires. Retain the ticket and request fast red immediately.
+            Err(error) => stop_storage(error).await,
         }
     }
     if let Err(error) = GATE.lock(|gate| gate.borrow_mut().finish(request, Instant::now().as_millis())) {

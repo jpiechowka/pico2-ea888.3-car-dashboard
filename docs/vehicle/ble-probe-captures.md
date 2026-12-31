@@ -94,8 +94,11 @@ These are the journal's tested software rules; physical power-cut qualification
 remains separate. The [full-slot audit](../validation/probe-slot4-followup-2026-10-21.md#full-slots-replacement-and-reset)
 records the confirmation, generation, failure-injection and ownership checks.
 
-An operation that remains visibly pending for thirty seconds reports a timeout;
-this is distinct from the ten-second confirmation expiry before I/O starts.
+An outstanding operation latches a storage timeout after thirty seconds or
+on clock reversal, including after Back or recovery. The deadline runs from
+dispatch to UI observation, so a reply first consumed at the deadline is late.
+The active operation page reports Timeout. A newer page stays in place. The
+separate ten-second confirmation expiry happens before I/O and is neutral.
 Back/recovery and an operation timeout do not cancel an in-progress flash operation.
 The storage owner finishes and returns its buffer before another operation is
 admitted. Do not interpret leaving the page as undoing a save or reset.
@@ -128,8 +131,11 @@ not cancel this storage exchange. Storage does not wait for the host to consume
 the snapshot. No capture payload or framebuffer allocation is added by listing.
 
 The [RGB status LED](ble-probe.md#rgb-status-and-recovery) is purple while a local
-capture operation is pending, unless an error takes priority. Saved browsing is
-amber; an old successful result cannot turn the live status green. Storage
+capture operation is pending, unless an error takes priority. After acknowledging
+a timeout, purple can return until the same owner finishes. A later failed
+reply or damaged directory latches red again. A malformed matching reply
+latches red immediately and cannot release the owner. Stale IDs are ignored.
+Paused browsing is amber. A continuing scan stays blue. A saved result cannot turn the live status green. Storage
 failures and unknown/corrupt slots latch red. Empty slots are normal. Y recovery
 acknowledges the latch without erasing slots; a pending operation can still finish
 with a new error after that acknowledgment. USB export is read-only and has no

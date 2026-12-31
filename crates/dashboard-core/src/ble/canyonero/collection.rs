@@ -59,6 +59,15 @@ const OPEN_MS: u64 = 5_000;
 /// Maximum common envelope bytes, including its four-byte header.
 const WIRE_MAX: usize = 245;
 
+/// Returns whether `frame` is the exact [channelClosed reply](https://github.com/Automotive-Swift/Swift-CANyonero/blob/78091bb5599c4f5e3002fbd5700b826a625e8b04/Sources/libCANyonero/include/Protocol.hpp#L186-L187)
+/// with this attempt's fresh `handle`. Missing handles and trailing bytes fail closed.
+pub(crate) fn matches_close(
+    frame: &[u8],
+    handle: Option<u8>,
+) -> bool {
+    matches!(frame, [0x1F, 0xB1, 0, 1, channel] if Some(*channel) == handle)
+}
+
 /// One statically selected command; remote values cannot create a new variant.
 ///
 /// # Examples
@@ -1200,7 +1209,12 @@ impl Session {
                 Ok(Event::Configured)
             }
             Command::Read(id) if kind == 0xB2 => self.receive_can(id, now_ms, total),
-            Command::Close if kind == 0xB1 && total == 5 && Some(self.wire[4]) == self.handle => {
+            Command::Close
+                if self
+                    .wire
+                    .get(..total)
+                    .is_some_and(|reply| matches_close(reply, self.handle)) =>
+            {
                 self.phase = Phase::Finished;
                 Ok(Event::Finished)
             }

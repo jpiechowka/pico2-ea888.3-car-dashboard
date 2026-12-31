@@ -23,9 +23,17 @@ use core::fmt;
 
 use super::Payload;
 use crate::ble::canyonero::CleanupOutcome;
-use crate::ble::canyonero::collection::{Error, EvidenceKind, ReadStatus, Submission};
+use crate::ble::canyonero::collection::{
+    Command,
+    Error,
+    EvidenceKind,
+    ReadStatus,
+    SendState,
+    Submission,
+    matches_close,
+};
 use crate::ble::canyonero::reads::{ReadId, Reply};
-use crate::ble::canyonero::trace::Trace;
+use crate::ble::canyonero::trace::{Step, Trace};
 
 /// Counts of actual DID attempts and fully retained replies for live and saved evidence.
 pub mod counts;
@@ -654,9 +662,10 @@ impl Evidence {
     #[inline]
     pub fn terminal(&self) -> &[u8] { self.terminal.get(..usize::from(self.terminal_len)).unwrap_or_default() }
 
-    /// Returns clean collection completion only with all 28 positive, fully retained responses.
-    /// Numeric schemas remain unqualified; negative replies, faults, incomplete terminal bytes
-    /// and unavailable/failed physical cleanup never grant live green status.
+    /// Returns the recorded completion with all 28 positive, fully retained responses.
+    /// This also supports legacy summaries without a trace. Live indication additionally
+    /// requires the matching CLOSE bytes, local submission and frozen trace. No numeric
+    /// schema or vehicle state is qualified by this result.
     ///
     /// # Examples
     ///
@@ -692,6 +701,27 @@ impl Evidence {
                 row.complete() && row.status == Some(ReadStatus::Positive)
             })
             && self.row(ReadId::ActiveSession).raw == [0x62, 0xF1, 0x86, 1]
+    }
+
+    /// Returns whether current firmware retained a coherent, completed CLOSE after
+    /// the last read. A saved completion flag alone cannot authorize live green.
+    pub(super) fn live_successful(&self) -> bool {
+        let summary = &self.summary;
+        let Some(submission) = summary.last_submission.as_ref() else {
+            return false;
+        };
+        submission.command == Command::Close
+            && submission.state == SendState::LocallyComplete
+            && summary.trace.as_ref().is_some_and(|trace| trace.step == Step::Closed && trace.valid())
+            && summary.terminal_kind == Some(EvidenceKind::Envelope)
+            && matches_close(self.terminal(), summary.handle)
+            && summary.valid(summary.updated_at_ms)
+            && self.successful()
+            // Every row is already complete and positive. Borrow the final resident
+            // timestamp directly, avoiding another RowRef on the UI publication path.
+            && self.rows.last().is_some_and(|row| {
+                submission.attempted_at_ms.is_some_and(|close| row.times[2] <= close)
+            })
     }
 
     /// Applies ordered bounded `update` without emitting traffic. A lossless trace freezes all
@@ -1100,7 +1130,6 @@ impl Summary {
             return false;
         }
         if let Some(submission) = end.last_submission {
-            use crate::ble::canyonero::collection::SendState;
             if submission
                 .attempted_at_ms
                 .is_some_and(|time| time < self.started_at_ms || time > updated_at_ms)

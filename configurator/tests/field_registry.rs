@@ -32,6 +32,42 @@ mod tests {
 
     use super::fixture_checks::{Checked as _, check, check_eq};
 
+    /// Stored independent blink timing applies whenever there is no visible synchronized popup.
+    ///
+    /// # Errors
+    /// Returns an error for a missing field or incorrect normal/warning pattern capability.
+    #[test]
+    fn indicator_timing_remains_editable_for_background_and_startup() -> Result<(), String> {
+        for warning in [false, true] {
+            for sync in [false, true] {
+                for (kind, period, duty) in [
+                    (LedPatternKind::Off, false, false),
+                    (LedPatternKind::Solid, false, false),
+                    (LedPatternKind::Blink, true, true),
+                    (LedPatternKind::Breathe, true, false),
+                ] {
+                    let mut raw = default_config();
+                    raw.led.sync_warning_blink = sync;
+                    if warning {
+                        raw.led.warning.kind = kind;
+                    } else {
+                        raw.led.normal.kind = kind;
+                    }
+                    let editor = Editor::new(raw).checked()?;
+                    for (field, active) in [(FieldKey::LedPeriod, period), (FieldKey::LedOnPercent, duty)] {
+                        let target = Registry::target(&editor, field, TargetOwner::Led(warning)).checked()?;
+                        check_eq!(
+                            Registry::resolve(&editor, target).checked()?.capability.is_active(),
+                            active,
+                            "warning={warning} sync={sync} {kind:?} {field:?}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Checks normal/warning labels and exact zero-based widget JSON provenance without debug Option wrappers.
     #[test]
     /// # Errors

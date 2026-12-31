@@ -42,6 +42,7 @@ use super::{
     RwSignal,
     Set as _,
     SetValue as _,
+    Signal,
     SourceField,
     StoredValue,
     TargetOwner,
@@ -492,8 +493,41 @@ pub(super) fn raw_value(
     })
 }
 
+/// Resolve the warning timing fields in `props` for both popup and independent use.
+///
+/// The panel supplies a popup-specific lock. Synchronized Blink still uses
+/// independent timing during startup and background warnings. JSON, inspection
+/// and revision checks remain separate in `raw_binding`.
+fn timing_controls(props: &mut TextFieldProps) {
+    let RawField::Led { warning: true, field } = props.field else {
+        return;
+    };
+    let active = match field {
+        LedField::Period => {
+            props.hint = "200\u{2013}10000 ms for Breathe and independent Blink.".into();
+            super::LedPatternKind::uses_period
+        }
+        LedField::OnPercent => {
+            props.hint = "10\u{2013}90% of each independent Blink cycle. Also applies when the popup is hidden.".into();
+            super::LedPatternKind::uses_on_percent
+        }
+        LedField::Color | LedField::Brightness => return,
+    };
+    let ui = props.ui;
+    let popup_lock = props.disabled;
+    props.disabled = Some(Signal::derive(move || {
+        popup_lock.is_some_and(|lock| lock.get())
+            && ui.editor.with(|editor| {
+                let settings = &editor.editing_config().led;
+                !settings.sync_warning_blink || !active(settings.warning.kind)
+            })
+    }));
+}
+
 /// Return the `TextField` view for the captured `props` and their owner-bound callbacks.
 pub(super) fn text_field(props: TextFieldProps) -> impl IntoView {
+    let mut resolved = props;
+    timing_controls(&mut resolved);
     let TextFieldProps {
         ui,
         field,
@@ -502,7 +536,7 @@ pub(super) fn text_field(props: TextFieldProps) -> impl IntoView {
         id,
         accessible_label,
         disabled,
-    } = props;
+    } = resolved;
     let dom_id = move || if id.is_empty() { ui.raw_dom(field) } else { id.clone() };
     let text = RwSignal::new(ui.editor.with_untracked(|editor| raw_value(editor, field)));
     let focused = RwSignal::new(false);

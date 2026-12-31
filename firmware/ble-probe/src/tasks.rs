@@ -332,10 +332,6 @@ async fn probe_supervisor_task_run() -> ! {
             );
             failed = true;
         }
-        let [red_high, green_high, blue_high] = bridge::STATUS.levels(now, !healthy);
-        red.set_level(if red_high { Level::High } else { Level::Low });
-        green.set_level(if green_high { Level::High } else { Level::Low });
-        blue.set_level(if blue_high { Level::High } else { Level::Low });
         if healthy {
             use crate::maintenance::{HealthReply, HealthRequest};
             let result = match maintenance::HEALTH_REQUEST.try_receive() {
@@ -361,6 +357,12 @@ async fn probe_supervisor_task_run() -> ! {
                 watchdog.feed();
             }
         }
+        // A rejected maintenance ticket must override activity on this sample,
+        // even when normal progress passed at the start of the same iteration.
+        let [red_high, green_high, blue_high] = bridge::STATUS.levels(now, failed);
+        red.set_level(if red_high { Level::High } else { Level::Low });
+        green.set_level(if green_high { Level::High } else { Level::Low });
+        blue.set_level(if blue_high { Level::High } else { Level::Low });
         Timer::after_millis(50).await;
     }
 }

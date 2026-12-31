@@ -112,6 +112,11 @@ the reply deadline. An unconfirmed cleanup is a terminal fault; it does not
 release the connection's journal-mutation exclusion or promise a save before
 watchdog recovery. Unsaved RAM evidence can be lost on reset.
 
+The [shared status policy](../validation/led-state-audit.md) grants green only
+on paused, live Details after the full identity and BLE cleanup checks.
+Leaving Details or opening a saved capture cannot transfer that success.
+Recovery clears volatile errors. A later storage failure can latch red again.
+
 These are local resource and admission policies. They are not measured adapter
 limits, interoperability guarantees, authentication or evidence of ECU support.
 The source contract is documented by the shared

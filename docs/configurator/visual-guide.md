@@ -118,7 +118,7 @@ The popup mode changes presentation only. These two examples use **Current view 
 | --- | --- |
 | [Buttons & encoder](../images/gallery/studio/buttons.jpg) | Set the default shape, flip, tap, ordinary hold, rotation and click on Dashboard, Debug and Logs. Check onboard routes after editing. |
 | [Map acknowledgment](../images/gallery/studio/mapping.jpg) | Configure an onboard Dashboard route before enabling latch or snooze. The two-second Y recovery always returns to Dashboard at Full. |
-| [RGB indicator](../images/gallery/studio/indicator.jpg) | Configure normal and warning patterns, colour, brightness, period, duty, popup synchronization and off-screen behavior. LED output follows completed presentation. |
+| [RGB indicator](../images/gallery/studio/indicator-timing.png) | Configure normal and warning patterns, colour, brightness, period, duty, popup synchronization and off-screen behavior. Blink timing remains editable for use whenever a lit popup is absent. |
 
 ### Bluetooth
 

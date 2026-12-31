@@ -139,8 +139,9 @@ No automatic rediscovery, pairing or retry was added. The dashboard already
 propagates these ATT failures into disconnect; all three images also share the
 [2026-11-01 L2CAP signaling corrections](../validation/ngm-identity-audit-2026-11-01.md#confirmed-corrections).
 
-The probe uses the PIM715 RGB LED independently of the dashboard's configurable
-warning LED. States below are in priority order; an error overrides activity.
+The three utilities share a [portable RGB policy](../../crates/dashboard-core/src/discovery/indicator.rs)
+for the PIM715. The dashboard has separate configurable patterns. The first
+matching state below wins. See the [transition and fault audit](../validation/led-state-audit.md).
 
 | LED | Meaning |
 | --- | --- |
@@ -150,14 +151,17 @@ warning LED. States below are in priority order; an error overrides activity.
 | Purple | A local capture directory/load/save/reset operation is pending, including one still finishing after leaving its page |
 | Steady blue | Scanning for advertisements |
 | Slow blinking blue | Starting, stopping scanning, connecting, inspecting, or disconnecting |
-| Steady green | The current live inspection finished all four inventory stages, retained its negotiated link/timing evidence, acknowledged normal disconnect (`0x13`/`0x16`), and had no local receive fault, recorded errors, rejected/truncated records or failed/invalid-length standard reads |
-| Amber | Paused without that clean live result, or browsing saved slots/evidence |
+| Steady green | Paused on current live Details after all four inventory stages, valid link and timing, acknowledged normal disconnect (`0x13`/`0x16`), clean reads, no local error or loss and any required INFO and collection checks |
+| Amber | Paused outside qualified live Details, including the list, collection confirmation and saved screens |
 
 **Green means the probe finished cleanly and disconnected.** It does not mean a
 connection remains open, every possible field was present, proprietary access
 works, or the adapter/vehicle is healthy. An absent optional readable field is
 not a read failure. Opening an old successful capture never creates live green.
-Returning to scanning shows blue unless the error latch is still set.
+An active scan remains blue under a prompt or while browsing unless a higher
+priority applies. The connection must fall inside the inspection interval.
+The capture format admits an observed ATT MTU of 23 through 517 bytes.
+A missing MTU can be retained as partial evidence but cannot qualify green.
 
 Cleanup acknowledgment establishes that the connection ended. Its terminal
 reason is checked separately: only remote-user `0x13` or local-host `0x16` may
@@ -193,11 +197,14 @@ fixed-length standard values, storage errors/unsupported captures, malformed USB
 commands or a failed transfer on its current USB session, loss of an established
 encoder, and invalid FPS timing. A protected read reports an access restriction,
 not a defective device. Global scan errors are not attributed to the selected
-peer. Empty slots, normal cancellation, ordinary overwrite/Reset confirmation
+peer. Empty slots, cancellation before I/O, ordinary inspection navigation,
+ordinary overwrite/Reset confirmation
 expiry before I/O, an encoder absent at startup, idle USB
 timeouts and USB reset/unplug cancellation do not themselves latch red.
 Confirmation expiry does not clear an existing fault. Actual capture-operation
-timeout or clock regression still latches red; see the [slot workflow](ble-probe-captures.md#save-open-replace-and-reset).
+timeout or clock regression still latches red, including hidden work. Canceling
+an active ECU collection preserves its generation and records a failed attempt.
+See the [slot workflow](ble-probe-captures.md#save-open-replace-and-reset).
 
 Blinking uses elapsed monotonic time: working blue and scan-only red have a 500 ms half-period;
 terminal red has a 125 ms half-period, sampled by the 50 ms supervisor. No display

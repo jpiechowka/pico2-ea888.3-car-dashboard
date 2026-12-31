@@ -27,7 +27,6 @@ use crate::config::{
     Field,
     Fuel,
     GraphRange,
-    LedPatternKind,
     LimitMode,
     Poll,
     Route,
@@ -1810,13 +1809,10 @@ impl Registry {
                 TargetOwner::Root => Self::root_capability(config, target.key),
                 TargetOwner::Led(w) => {
                     let pattern = if w { config.led.warning } else { config.led.normal };
-                    if (target.key == FieldKey::LedPeriod
-                        && (matches!(pattern.kind, LedPatternKind::Off | LedPatternKind::Solid)
-                            || (w && pattern.kind == LedPatternKind::Blink && config.led.sync_warning_blink)))
-                        || (target.key == FieldKey::LedOnPercent
-                            && (pattern.kind != LedPatternKind::Blink || (w && config.led.sync_warning_blink)))
+                    if (target.key == FieldKey::LedPeriod && !pattern.kind.uses_period())
+                        || (target.key == FieldKey::LedOnPercent && !pattern.kind.uses_on_percent())
                     {
-                        Capability::Inactive("Stored timing is inactive for this pattern or synchronized Blink")
+                        Capability::Inactive("Stored timing is inactive for this pattern")
                     } else {
                         Capability::Active
                     }

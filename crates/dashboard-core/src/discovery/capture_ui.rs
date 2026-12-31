@@ -39,7 +39,7 @@ use crate::input_model::BUTTON_HOLD_MS;
 
 /// Raw X hold duration in milliseconds, shared with the hardware input contract.
 pub const HOLD_MS: u64 = BUTTON_HOLD_MS;
-/// Milliseconds before visible operation feedback times out; does not cancel owner I/O.
+/// Milliseconds before an outstanding operation times out, including hidden work. I/O continues.
 pub const OPERATION_TIMEOUT_MS: u64 = 30_000;
 /// Milliseconds before overwrite/reset intent expires without I/O or a new storage fault.
 pub const CONFIRM_TIMEOUT_MS: u64 = 10_000;
@@ -117,6 +117,28 @@ pub enum Slot {
     Unsupported,
     /// Storage/directory state cannot currently be read.
     Unavailable,
+}
+
+impl Slot {
+    /// Returns whether an admitted directory entry signals a storage or replacement fault.
+    /// Unknown is the initial state before a directory has been read.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::Slot;
+    /// assert!(!Slot::Empty.storage_fault(), "erased");
+    /// assert!(
+    ///     Slot::SavedBlocked { generation: 1 }.storage_fault(),
+    ///     "reset required"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Report damage even if directory navigation was canceled."]
+    pub const fn storage_fault(self) -> bool {
+        match self {
+            Self::Corrupt | Self::Unsupported | Self::Unavailable | Self::SavedBlocked { generation: _ } => true,
+            Self::Empty | Self::Unknown | Self::Saved { generation: _ } => false,
+        }
+    }
 }
 
 /// Returns the readable slot class for `generation`; `replacement_blocked` or maximum
@@ -413,7 +435,7 @@ pub enum UiError {
     Unsupported,
     /// Slot state has not been read or cannot be accessed.
     Unavailable,
-    /// Visible operation deadline expired or its time reversed; I/O remains fenced until completion.
+    /// Operation deadline expired or its time reversed. I/O remains fenced until completion.
     Timeout,
     /// Overwrite/reset intent expired before any I/O; preserve slots and existing faults, then re-confirm.
     ConfirmationExpired,
@@ -424,6 +446,32 @@ pub enum UiError {
     /// Request identity counter reached its maximum and cannot safely restart at zero.
     Exhausted,
 }
+impl UiError {
+    /// Returns whether this disposition must latch red. Expected admission refusals
+    /// and expiration before I/O are neutral, including during recovery.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::UiError;
+    /// assert!(UiError::Timeout.storage_fault(), "owner deadline");
+    /// assert!(!UiError::ConfirmationExpired.storage_fault(), "no I/O");
+    /// ```
+    #[inline]
+    #[must_use = "Latch actual failures independently of navigation."]
+    pub const fn storage_fault(self) -> bool {
+        match self {
+            Self::NoPeer | Self::Busy | Self::Empty | Self::ConfirmationExpired => false,
+            Self::Storage
+            | Self::Corrupt
+            | Self::Unsupported
+            | Self::Unavailable
+            | Self::Timeout
+            | Self::Changed
+            | Self::Clock
+            | Self::Exhausted => true,
+        }
+    }
+}
+
 /// Capture overlay navigation independent of the live probe screen.
 ///
 /// # Examples
@@ -707,6 +755,34 @@ impl Completion {
         }
     }
 
+    /// Returns whether a matching, admitted `self` reports a storage fault, even after
+    /// navigation. A directory can succeed while an individual slot needs recovery.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{Completion, Slot};
+    /// let reply = Completion::listed([Slot::Corrupt; 4], [None; 4]);
+    /// assert!(reply.storage_fault(), "blocked directory");
+    /// ```
+    #[inline]
+    #[must_use = "Observe faults only after request and reply admission."]
+    pub fn storage_fault(&self) -> bool {
+        match self.outcome {
+            Outcome::Failed(error) => error.storage_fault(),
+            Outcome::Listed((slot, _)) => {
+                slot.storage_fault()
+                    || self
+                        .remaining
+                        .as_ref()
+                        .is_none_or(|rows| rows.iter().any(|entry| entry.0.storage_fault()))
+            }
+            Outcome::Saved {
+                generation,
+                identity: _,
+            } => generation == u64::MAX,
+            Outcome::Loaded { pages: _ } | Outcome::Reset => false,
+        }
+    }
+
     /// Returns a load reply for `pages` browse pages. Zero fails receiver admission.
     ///
     /// # Examples
@@ -797,6 +873,8 @@ struct Pending {
     at_ms: u64,
     /// Completion may still navigate the UI; cleared by back/recovery/timeout.
     visible: bool,
+    /// Deadline already observed. Recovery acknowledges this edge without rearming it.
+    timed_out: bool,
 }
 /// Frozen overwrite/reset intent, expiring without performing any I/O.
 #[derive(Clone, Copy)]
@@ -1194,6 +1272,7 @@ impl CaptureUi {
             slot: self.selected,
             at_ms: now_ms,
             visible: true,
+            timed_out: false,
         });
         self.confirmation = None;
         self.screen = Screen::Busy(operation);
@@ -1220,6 +1299,56 @@ impl CaptureUi {
                 }
             }
         })
+    }
+
+    /// Returns true once per operation on a reversed clock or at least 30 seconds
+    /// outstanding at boot-relative `now_ms` in milliseconds. Call before admitting a
+    /// queued completion so it cannot hide expiry. Invalidate uncertain labels, keep
+    /// I/O ownership and leave a newer screen alone after Back or recovery.
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::{CaptureUi, Context, Input, SaveAvailability};
+    /// let mut ui = CaptureUi::new();
+    /// let context = Context {
+    ///     save: SaveAvailability::NoPeer,
+    ///     revision: 1,
+    /// };
+    /// assert!(
+    ///     ui.input(Input::XHold, 2, context).is_some(),
+    ///     "refresh started"
+    /// );
+    /// assert!(ui.input(Input::Back, 3, context).is_none(), "hide it");
+    /// assert!(ui.expire_operation(30_002), "hidden timeout");
+    /// assert!(!ui.expire_operation(30_003), "one edge");
+    /// assert!(ui.pending().is_some(), "still owned");
+    /// ```
+    #[inline]
+    #[must_use = "Latch this deadline once, independent of the current screen."]
+    pub fn expire_operation(
+        &mut self,
+        now_ms: u64,
+    ) -> bool {
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if pending.timed_out
+            || now_ms
+                .checked_sub(pending.at_ms)
+                .is_some_and(|age| age < OPERATION_TIMEOUT_MS)
+        {
+            return false;
+        }
+        let visible = pending.visible;
+        pending.visible = false;
+        pending.timed_out = true;
+        let expired = *pending;
+        self.invalidate_identity(expired);
+        self.x_down = None;
+        self.x_held = false;
+        if visible {
+            self.fail(UiError::Timeout);
+        }
+        true
     }
 
     /// Call every input/render tick, including while X remains pressed.
@@ -1263,16 +1392,10 @@ impl CaptureUi {
         &mut self,
         now_ms: u64,
     ) -> Option<Action> {
-        if let Some(pending) = self.pending.as_mut()
-            && pending.visible
-            && now_ms
-                .checked_sub(pending.at_ms)
-                .is_none_or(|age| age >= OPERATION_TIMEOUT_MS)
-        {
-            pending.visible = false;
-            let timed_out = *pending;
-            self.invalidate_identity(timed_out);
-            self.fail(UiError::Timeout);
+        // LED owners consume the edge before input or completion. Standalone UI callers
+        // still need the same label invalidation and visible feedback on a timer tick.
+        if self.expire_operation(now_ms) {
+            return None;
         }
         if let Some(confirm) = self.confirmation {
             match now_ms.checked_sub(confirm.at_ms) {

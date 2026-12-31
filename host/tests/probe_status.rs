@@ -31,8 +31,9 @@ mod tests {
     use std::sync::Barrier;
     use std::thread;
 
-    use dashboard_core::ble::canyonero::collection::ReadStatus;
+    use dashboard_core::ble::canyonero::collection::{ReadStatus, Submission};
     use dashboard_core::ble::canyonero::reads::ReadId;
+    use dashboard_core::ble::canyonero::trace::Step;
     use dashboard_core::ble::canyonero::{CleanupOutcome, Fault as InfoFault, Reason, Stage};
     use dashboard_core::discovery::{capture_ui as cap, *};
 
@@ -117,6 +118,102 @@ mod tests {
                 check_eq!(status.levels(125, true), [true; 3]);
                 check_eq!(status.levels(250, true), [false, true, true]);
             }
+        }
+        Ok(())
+    }
+
+    /// Exercise every activity, fault mask and terminal override on both sides of each half-period.
+    ///
+    /// # Errors
+    /// Returns an error on priority inversion, incorrect pin polarity, aliasing or loss of the first cause.
+    #[test]
+    fn fault_matrix_overrides_every_activity_and_all_nine_sources() -> Result<(), String> {
+        let mut live = Probe::new();
+        let idle = cap::CaptureUi::new();
+        let mut busy = cap::CaptureUi::new();
+        let context = cap::Context {
+            save: cap::SaveAvailability::NoPeer,
+            revision: 1,
+        };
+        check!(busy.input(cap::Input::XHold, 0, context).is_some());
+        let complete = paused_identity(&Status::new())?;
+        for bits in 0_u16..=511 {
+            let status = Status::new();
+            let mut first = None;
+            for fault in Fault::ALL.into_iter().rev() {
+                if bits & fault.bit() != 0 {
+                    status.record(fault);
+                    first = first.or(Some(fault));
+                }
+            }
+            let latch = status.fault_latch();
+            check_eq!(latch.bits(), bits);
+            check_eq!(latch.first(), first);
+            for (phase, activity) in [
+                (RadioPhase::Starting, ProbeActivity::Working),
+                (RadioPhase::Stopping, ProbeActivity::Working),
+                (RadioPhase::Connecting, ProbeActivity::Working),
+                (RadioPhase::Discovering, ProbeActivity::Working),
+                (RadioPhase::Disconnecting, ProbeActivity::Working),
+                (RadioPhase::Scanning, ProbeActivity::Scanning),
+                (RadioPhase::Paused, ProbeActivity::Paused),
+                (RadioPhase::Fault, ProbeActivity::Terminal),
+            ] {
+                live.state_mut().phase = phase;
+                let pending = if phase == RadioPhase::Fault {
+                    ProbeActivity::Terminal
+                } else {
+                    ProbeActivity::Storage
+                };
+                for (model, ui, expected) in [
+                    (&live, &idle, activity),
+                    (&live, &busy, pending),
+                    (&complete, &idle, ProbeActivity::Complete),
+                ] {
+                    status.publish(model, ui);
+                    check_eq!(ProbeActivity::capture(model, ui), expected);
+                    check_eq!(status.fault_latch(), latch);
+                    check_eq!(ProbeActivity::from_code(expected.code()), expected);
+                    verify_pins(&status, expected, bits)?;
+                }
+            }
+        }
+        for code in 6_u8..=u8::MAX {
+            check_eq!(ProbeActivity::from_code(code), ProbeActivity::Terminal);
+        }
+        Ok(())
+    }
+
+    /// Compare active-low `status` pins against `activity` and the independent persisted mask `bits`.
+    ///
+    /// # Errors
+    /// Returns an error if active time, priority or the off phase disagrees with the board contract.
+    fn verify_pins(
+        status: &Status,
+        activity: ProbeActivity,
+        bits: u16,
+    ) -> Result<(), String> {
+        for now in [0_u64, 124, 125, 249, 250, 499, 500, 999, 1000, u64::MAX] {
+            let fast = [now.strict_rem(250) >= 125, true, true];
+            let dark = now.strict_rem(1000) >= 500;
+            let expected = if activity == ProbeActivity::Terminal {
+                fast
+            } else if bits & !0x102 != 0 {
+                [false, true, true]
+            } else if bits != 0 {
+                [dark, true, true]
+            } else {
+                match activity {
+                    ProbeActivity::Working => [true, true, dark],
+                    ProbeActivity::Scanning => [true, true, false],
+                    ProbeActivity::Paused => [false, false, true],
+                    ProbeActivity::Storage => [false, true, false],
+                    ProbeActivity::Complete => [true, false, true],
+                    ProbeActivity::Terminal => fast,
+                }
+            };
+            check_eq!(status.levels(now, false), expected, "{activity:?} {bits} {now}");
+            check_eq!(status.levels(now, true), fast, "terminal {activity:?} {bits} {now}");
         }
         Ok(())
     }
@@ -665,6 +762,163 @@ mod tests {
         let [high, low] = id.did().to_be_bytes();
         [0x62, high, low, 1]
     }
+    /// Apply a completed INFO inspection with the collector enabled. Returns the paused live model.
+    ///
+    /// # Errors
+    /// Returns an error if `status` does not report green before the next gesture.
+    fn paused_identity(status: &Status) -> Result<Probe, String> {
+        let mut model = start(status)?;
+        model.state_mut().collection_enabled = true;
+        identity_ready(status, &mut model)?;
+        event(
+            status,
+            &mut model,
+            InspectionItem::Identity(identity::Update::End {
+                at_ms: 50,
+                cleanup: CleanupOutcome::Clean,
+            }),
+        );
+        end(status, &mut model, true);
+        complete(status, &mut model, false);
+        check_eq!(levels(status, &model), [true, false, true]);
+        Ok(model)
+    }
+
+    /// A new request prompt and its expired or dismissed states cannot borrow the previous green.
+    ///
+    /// # Errors
+    /// Returns an error if a prompt grants success, emits an unwanted request or hides a fault.
+    #[test]
+    fn amber_until_new_collect_gesture_and_after_expiry_or_dismissal() -> Result<(), String> {
+        for expired in [true, false] {
+            let status = Status::new();
+            let mut model = paused_identity(&status)?;
+            let previous = model.state().request;
+            check_eq!(status.input(&mut model, Input::Collect, 100), None);
+            check_eq!(model.state().screen, Screen::CollectionConfirm);
+            check_eq!(levels(&status, &model), [false, false, true]);
+            model.collection_presented(model.collection_prompt_id().checked()?, 101);
+            if expired {
+                model.expire_collection(15_100);
+                check_eq!(status.input(&mut model, Input::Click, 15_101), None);
+                check_eq!(model.state().screen, Screen::CollectionConfirm);
+                check_eq!(levels(&status, &model), [false, false, true]);
+                check_eq!(status.input(&mut model, Input::Back, 15_102), None);
+                check_eq!(model.state().screen, Screen::List);
+                check_eq!(levels(&status, &model), [false, false, true]);
+                check_eq!(model.state().request, previous);
+            } else {
+                check!(matches!(
+                    status
+                        .input(&mut model, Input::Click, 102)
+                        .map(|request| request.action),
+                    Some(Action::Collect(_))
+                ));
+                check_eq!(levels(&status, &model), [true, true, false]);
+                check_eq!(status.levels(500, false), [true; 3]);
+            }
+            check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+        }
+        Ok(())
+    }
+
+    /// Returns a locally submitted CLOSE for a synthetic successful collector.
+    fn close_submission() -> Submission {
+        use dashboard_core::ble::canyonero::collection::{Command, SendState};
+        Submission {
+            command: Command::Close,
+            state: SendState::LocallyComplete,
+            attempted_at_ms: Some(140),
+            completed_at_ms: Some(141),
+        }
+    }
+
+    /// Publish synthetic terminal `bytes` for `model` under `status` with the indicated trace `step`.
+    fn close_reply(
+        status: &Status,
+        model: &mut Probe,
+        bytes: [u8; 5],
+        step: Step,
+    ) {
+        use collection::Update;
+        use dashboard_core::ble::canyonero::collection::EvidenceKind;
+        use dashboard_core::ble::canyonero::trace::Trace;
+        for update in [
+            Update::TerminalHeader {
+                kind: EvidenceKind::Envelope,
+                length: 5,
+            },
+            Update::TerminalChunk {
+                offset: 0,
+                bytes: Payload::new(&bytes),
+            },
+            Update::Trace(Trace {
+                step,
+                ready_ms: Some(0),
+                sent_ms: Some(1),
+                first_ms: Some(2),
+                opened_ms: Some(2),
+                packets: 1,
+                prepared: 32,
+                last_ms: Some(90),
+                ..Trace::new()
+            }),
+        ] {
+            event(status, model, InspectionItem::Collection(update));
+        }
+    }
+
+    /// Positive reads and the completed flag cannot disguise an absent or conflicting CLOSE.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid fixture or a missed fault.
+    #[test]
+    fn collector_rechecks_terminal_channel_submission_and_trace() -> Result<(), String> {
+        use dashboard_core::ble::canyonero::collection::{Command, SendState};
+        for case in 0_u8..8 {
+            let status = Status::new();
+            let mut model = collector_ready(&status)?;
+            for id in ReadId::ALL {
+                collector_row(&status, &mut model, id, ReadStatus::Positive, &positive(id))?;
+            }
+            let mut submission = close_submission();
+            match case {
+                1 => close_reply(&status, &mut model, [0x1F, 0xB1, 0, 1, 3], Step::Closed),
+                2 => close_reply(&status, &mut model, [0x1F, 0xB0, 0, 1, 2], Step::Closed),
+                3 => close_reply(&status, &mut model, [0x1F, 0xB1, 0, 1, 2], Step::Receive),
+                4..=7 => {
+                    close_reply(&status, &mut model, [0x1F, 0xB1, 0, 1, 2], Step::Closed);
+                    match case {
+                        4 => {
+                            submission.state = SendState::InFlightUnknown;
+                            submission.completed_at_ms = None;
+                        }
+                        5 => submission.command = Command::Open,
+                        6 => submission.attempted_at_ms = Some(52),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            event(
+                &status,
+                &mut model,
+                InspectionItem::Collection(collection::Update::End {
+                    at_ms: 150,
+                    completed: true,
+                    fault: None,
+                    cleanup: CleanupOutcome::Clean,
+                    last_submission: (case != 7).then_some(submission),
+                }),
+            );
+            collector_cleanup(&status, &mut model);
+            check_eq!(model.state().inspection.malformed, 0, "case {case}");
+            check!(status.fault_latch().contains(Fault::Probe), "case {case}");
+            check_eq!(levels(&status, &model), [false, true, true], "case {case}");
+        }
+        Ok(())
+    }
+
     /// Actual RGB policy needs all 28 positive complete responses and both clean terminal lifecycles.
     ///
     /// # Errors
@@ -677,6 +931,7 @@ mod tests {
             collector_row(&status, &mut model, id, ReadStatus::Positive, &positive(id))?;
         }
         check!(levels(&status, &model) != [true, false, true]);
+        close_reply(&status, &mut model, [0x1F, 0xB1, 0, 1, 2], Step::Closed);
         event(
             &status,
             &mut model,
@@ -685,7 +940,7 @@ mod tests {
                 completed: true,
                 fault: None,
                 cleanup: CleanupOutcome::Clean,
-                last_submission: None,
+                last_submission: Some(close_submission()),
             }),
         );
         check!(levels(&status, &model) != [true, false, true]);
@@ -1372,6 +1627,58 @@ mod tests {
         Ok(())
     }
 
+    /// Only link evidence inside the inspection with an admitted MTU qualifies for green.
+    ///
+    /// # Errors
+    /// Returns an error for false green or a lost valid endpoint.
+    #[test]
+    fn green_checks_link_window_and_mtu_at_both_boundaries() -> Result<(), String> {
+        let status = Status::new();
+        let mut model = paused_identity(&status)?;
+        for (at, mtu, valid) in [
+            (25, 22, false),
+            (25, 518, false),
+            (25, u16::MAX, false),
+            (19, 23, false),
+            (51, 23, false),
+            (20, 23, true),
+            (50, 517, true),
+        ] {
+            let link = model.state_mut().inspection.link.as_mut().checked()?;
+            link.connected_at_ms = at;
+            link.att_mtu = Some(mtu);
+            check_eq!(levels(&status, &model), [valid, false, true], "at={at}, mtu={mtu}");
+        }
+        Ok(())
+    }
+
+    /// Invalid link updates fail admission, and revising the same peer cannot hide an earlier bad MTU.
+    ///
+    /// # Errors
+    /// Returns an error if a stale update latches or a bad current update replaces admitted evidence.
+    #[test]
+    fn link_update_rejects_bad_mtu_and_retains_previous_observation() -> Result<(), String> {
+        let status = Status::new();
+        let mut model = start(&status)?;
+        inventory(&status, &mut model)?;
+        let link = model.state().inspection.link.checked()?;
+        let item = InspectionItem::Link(LinkInfo {
+            att_mtu: Some(0),
+            ..link
+        });
+        status.event(&mut model, Event::Item { revision: 1, item });
+        check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+        event(&status, &mut model, item);
+        check_eq!(model.state().inspection.link, Some(link));
+        check_eq!(model.state().inspection.malformed, 1);
+        event(&status, &mut model, InspectionItem::Link(link));
+        end(&status, &mut model, true);
+        complete(&status, &mut model, false);
+        check_eq!(levels(&status, &model), [false, true, true]);
+        check!(status.fault_latch().contains(Fault::Probe));
+        Ok(())
+    }
+
     /// New fault evidence relatches despite saturated lifetime counters; activity never clears it.
     ///
     /// # Errors
@@ -1507,6 +1814,37 @@ mod tests {
         Ok(())
     }
 
+    /// Only malformed owner replies for the active identity latch immediately, even when hidden.
+    ///
+    /// # Errors
+    /// Returns an error if a stale reply latches or a bad current reply releases the request.
+    #[test]
+    fn wrong_completion_kind_is_red_but_preserves_the_owner() -> Result<(), String> {
+        for hidden in [true, false] {
+            let status = Status::new();
+            let mut ui = cap::CaptureUi::new();
+            let context = cap::Context {
+                save: cap::SaveAvailability::NoPeer,
+                revision: 1,
+            };
+            let Some(cap::Action::Refresh { id }) = status.capture_input(&mut ui, cap::Input::XHold, 0, context) else {
+                return Err("missing refresh".into());
+            };
+            if hidden {
+                check_eq!(status.capture_input(&mut ui, cap::Input::Back, 1, context), None);
+            }
+            status.capture_complete(&mut ui, id.strict_add(1), &cap::Completion::reset());
+            check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+            status.capture_complete(&mut ui, id, &cap::Completion::reset());
+            check_eq!(ui.pending(), Some(id));
+            check!(status.fault_latch().contains(Fault::Storage));
+            status.capture_complete(&mut ui, id, &cap::Completion::listed([cap::Slot::Empty; 4], [None; 4]));
+            check_eq!(ui.pending(), None);
+            check!(status.fault_latch().contains(Fault::Storage));
+        }
+        Ok(())
+    }
+
     /// Pending capture work is magenta and saved browsing amber, even after a clean live inspection.
     ///
     /// # Errors
@@ -1606,6 +1944,37 @@ mod tests {
         Ok(())
     }
 
+    /// Every UI error maps to the explicit storage policy. A neutral refusal must not clear scan red.
+    ///
+    /// # Errors
+    /// Returns an error for an unreported failure, false alarm or overwritten first cause.
+    #[test]
+    fn each_capture_disposition_respects_scan_fault_priority() -> Result<(), String> {
+        use cap::UiError;
+        for (error, fault) in [
+            (UiError::Busy, false),
+            (UiError::NoPeer, false),
+            (UiError::Empty, false),
+            (UiError::ConfirmationExpired, false),
+            (UiError::Storage, true),
+            (UiError::Timeout, true),
+            (UiError::Clock, true),
+            (UiError::Exhausted, true),
+            (UiError::Changed, true),
+            (UiError::Unavailable, true),
+            (UiError::Unsupported, true),
+            (UiError::Corrupt, true),
+        ] {
+            let status = Status::new();
+            status.record(Fault::Scan);
+            status.capture_error(error);
+            check_eq!(status.fault_latch().first(), Some(Fault::Scan));
+            check_eq!(status.fault_latch().contains(Fault::Storage), fault, "{error:?}");
+            check_eq!(status.levels(500, false), [!fault, true, true], "{error:?}");
+        }
+        Ok(())
+    }
+
     /// Capture timeout or a failed hidden request still latches red after leaving its screen.
     ///
     /// # Errors
@@ -1631,6 +2000,94 @@ mod tests {
             status.publish(&Probe::new(), &ui);
             check_eq!(status.levels(0, false), [false, true, true]);
         }
+        Ok(())
+    }
+
+    /// Leaving the busy screen cannot turn an overdue storage owner into permanent purple.
+    /// Acknowledgement clears old evidence without allowing another write or hiding a later failure.
+    ///
+    /// # Errors
+    /// Returns an error on an early, missing or repeatedly latched deadline or lost fault.
+    #[test]
+    fn hidden_deadline_fires_once_and_y_preserves_the_owner() -> Result<(), String> {
+        for leave in [cap::Input::Back, cap::Input::Recover, cap::Input::XHold] {
+            for now in [9, 30_010] {
+                let status = Status::new();
+                let mut model = Probe::new();
+                let mut ui = cap::CaptureUi::new();
+                let context = cap::Context {
+                    save: cap::SaveAvailability::Ready,
+                    revision: 1,
+                };
+                let Some(cap::Action::Refresh { id }) = status.capture_input(&mut ui, cap::Input::XHold, 10, context)
+                else {
+                    return Err("missing refresh".into());
+                };
+                if let Some(action) = status.capture_input(&mut ui, leave, 11, context) {
+                    check_eq!(action, cap::Action::Recover);
+                    check!(status.input(&mut model, Input::Recover, 11).is_some());
+                }
+                check_eq!(status.capture_tick(&mut ui, 30_009), None);
+                let screen = ui.screen();
+                status.publish(&model, &ui);
+                check_eq!(status.levels(0, false), [false, true, false]);
+                check_eq!(status.capture_tick(&mut ui, now), None);
+                status.publish(&model, &ui);
+                check_eq!(status.levels(0, false), [false, true, true], "{leave:?}, {now}");
+                check_eq!(ui.pending(), Some(id));
+                if leave != cap::Input::XHold {
+                    check_eq!(ui.screen(), screen);
+                }
+                check_eq!(
+                    status.capture_input(&mut ui, cap::Input::Recover, 30_011, context),
+                    Some(cap::Action::Recover)
+                );
+                check!(status.input(&mut model, Input::Recover, 30_011).is_some());
+                check_eq!(status.capture_tick(&mut ui, 40_000), None);
+                status.publish(&model, &ui);
+                check_eq!(status.levels(0, false), [false, true, false]);
+                check_eq!(status.capture_input(&mut ui, cap::Input::XHold, 40_001, context), None);
+                check_eq!(ui.pending(), Some(id));
+                status.capture_complete(&mut ui, id, &cap::Completion::failed(cap::UiError::Storage));
+                check_eq!(ui.pending(), None);
+                check!(status.fault_latch().contains(Fault::Storage));
+            }
+        }
+        Ok(())
+    }
+
+    /// The directory owner can report damage after recovery without navigating back to slots.
+    ///
+    /// # Errors
+    /// Returns an error on a lost hidden fault or a stale directory taking over the screen.
+    #[test]
+    fn hidden_directory_fault_is_new_evidence_after_y() -> Result<(), String> {
+        let status = Status::new();
+        let mut model = Probe::new();
+        let mut ui = cap::CaptureUi::new();
+        let context = cap::Context {
+            save: cap::SaveAvailability::Ready,
+            revision: 1,
+        };
+        let Some(cap::Action::Refresh { id }) = status.capture_input(&mut ui, cap::Input::XHold, 10, context) else {
+            return Err("missing refresh".into());
+        };
+        check_eq!(
+            status.capture_input(&mut ui, cap::Input::Recover, 11, context),
+            Some(cap::Action::Recover)
+        );
+        check!(status.input(&mut model, Input::Recover, 11).is_some());
+        status.capture_complete(
+            &mut ui,
+            id,
+            &cap::Completion::listed(
+                [cap::Slot::Empty, cap::Slot::Empty, cap::Slot::Empty, cap::Slot::Corrupt],
+                [None; 4],
+            ),
+        );
+        check_eq!(ui.pending(), None);
+        check_eq!(ui.screen(), cap::Screen::Live);
+        check!(status.fault_latch().contains(Fault::Storage));
         Ok(())
     }
 

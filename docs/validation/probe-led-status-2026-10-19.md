@@ -7,7 +7,9 @@ watchdog thresholds and flash maintenance protocol are unchanged.
 The later [termination follow-up](probe-termination-followup-2026-10-20.md)
 repairs a missing green guard found in saved hardware evidence: cleanup
 acknowledgment alone did not qualify its terminal reason or late receive faults.
-The measurements below describe this earlier delivery.
+The measurements below describe this earlier delivery. For current behavior
+including collector prompts and hidden storage timeouts see the
+[RGB transition audit](led-state-audit.md).
 
 ## Behavior and findings
 

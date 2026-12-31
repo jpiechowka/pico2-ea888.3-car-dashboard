@@ -736,7 +736,41 @@ async fn dom_cases(ui: &Ui) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Exercise the mounted `ui` through a tab cycle with invalid startup timing, then edit one LED.
+/// Check the mounted timing controls against the warning `settings` in `document`.
+/// Returns the edited period for synchronized Blink or None for other patterns.
+///
+/// # Errors
+/// Returns a browser error for missing elements or incorrect enablement.
+fn warning_timing_inputs(
+    document: &web_sys::Document,
+    settings: super::LedSettings,
+) -> Result<Option<u16>, JsValue> {
+    use web_sys::{Event, HtmlInputElement};
+    let kind = settings.warning.kind;
+    let input = |key| {
+        let id = Registry::dom_id(key, TargetOwner::Led(true));
+        document
+            .get_element_by_id(&id)
+            .ok_or_else(|| JsValue::from_str(&id))?
+            .dyn_into::<HtmlInputElement>()
+            .map_err(JsValue::from)
+    };
+    let period = input(FieldKey::LedPeriod)?;
+    let duty = input(FieldKey::LedOnPercent)?;
+    check(
+        period.disabled() != kind.uses_period() && duty.disabled() != kind.uses_on_percent(),
+        "warning controls lost independent timing",
+    )?;
+    if kind != LedPatternKind::Blink || !settings.sync_warning_blink {
+        return Ok(None);
+    }
+    let next = if settings.warning.period_ms == 600 { 700 } else { 600 };
+    period.set_value(&next.to_string());
+    check(period.dispatch_event(&Event::new("input")?)?, "period event canceled")?;
+    Ok(Some(next))
+}
+
+/// Exercise the mounted `ui` through a tab cycle with invalid startup timing, then edit LED timing and pattern.
 ///
 /// The same input and canvas must stay mounted. Neither tab changes nor a draft
 /// may replace the accepted project. Undo restores the original indicator settings.
@@ -753,9 +787,7 @@ async fn dom_cases(ui: &Ui) -> Result<(), JsValue> {
 async fn persistent_panel_cases(ui: &Ui) -> Result<(), JsValue> {
     use web_sys::{Event, HtmlElement, HtmlInputElement, HtmlSelectElement};
 
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or_else(|| JsValue::from_str("Studio document missing"))?;
+    let document = document()?;
     let element = |selector: &str| {
         document
             .query_selector(selector)?
@@ -813,15 +845,26 @@ async fn persistent_panel_cases(ui: &Ui) -> Result<(), JsValue> {
     let initial_normal = normal.value();
     let current = || ui.editor.with_untracked(|editor| editor.preview().config().led);
     let initial_led = current();
+    if let Some(next) = warning_timing_inputs(&document, initial_led)? {
+        tick().await?;
+        check(
+            current().warning.period_ms == next && current().sync_warning_blink,
+            "synchronized Blink blocked the popup-free period edit",
+        )?;
+        check(ui.run(Editor::undo), "warning timing undo failed")?;
+        tick().await?;
+        check(
+            current() == initial_led,
+            "warning timing undo changed the original settings",
+        )?;
+    }
     let (label, kind) = if initial_led.normal.kind == LedPatternKind::Off {
         ("Solid", LedPatternKind::Solid)
     } else {
         ("Off", LedPatternKind::Off)
     };
     normal.set_value(label);
-    if !normal.dispatch_event(&Event::new("change")?)? {
-        return Err("Browser test event was cancelled".into());
-    }
+    check(normal.dispatch_event(&Event::new("change")?)?, "LED change canceled")?;
     tick().await?;
     let mut expected = initial_led;
     expected.normal.kind = kind;

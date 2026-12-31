@@ -279,9 +279,11 @@ use `cargo build` for compilation without device operations.
   raw evidence and derives disabled, unqualified hints. Studio capture import is
   future work; never infer a protocol or reuse saved handles from these hints.
   Its [RGB status](docs/vehicle/ble-probe.md#rgb-status-and-recovery) is separate
-  from dashboard warnings: blue scanning, green only clean live completion and
-  cleanup, errors latched red until two-second Y recovery. Saved evidence never
-  creates live success. Preserve atomic fault priority and watchdog fault visibility.
+  from dashboard warnings. Preserve [shared LED priority and transitions](docs/validation/led-state-audit.md).
+  Blue indicates scanning. Green requires paused live Details and clean completion
+  and cleanup. Prompts and saved evidence never inherit green. Two-second Y
+  acknowledges latched faults without releasing storage ownership. Keep hidden
+  deadlines, watchdog visibility and atomic fault priority intact.
   Keep observed device names bounded and sourced; cached names must not replace
   raw packet evidence or cross address/type identities. Slot labels and PC export
   identities use the same validated saved-name selection. Retained watchdog

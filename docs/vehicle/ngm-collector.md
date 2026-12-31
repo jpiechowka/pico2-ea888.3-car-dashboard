@@ -85,7 +85,13 @@ all reads and physical BLE cleanup. Green requires the ordinary live checks,
 clean INFO, all 28 complete positive responses, the exact F186 default result,
 complete retained terminal bytes and normal actual cleanup. Negative, partial,
 unknown-send and early-stop outcomes remain non-green. Saved results never create
-live green status. Positive raw data still do not qualify a numeric schema.
+live green status. A new or expired confirmation cannot reuse the previous
+green LED. Expect amber while paused or blue while scanning, subject to
+[fault and storage priority](../validation/led-state-audit.md). For live green
+the current collector also requires a closed trace, a locally completed CLOSE
+after the last read and exact `1F B1 00 01 handle` evidence matching this
+attempt's OPEN. Partial and legacy captures remain readable.
+Positive raw data still do not qualify a numeric schema.
 
 ## Exact outbound application bytes
 

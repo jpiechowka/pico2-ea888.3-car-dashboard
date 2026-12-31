@@ -292,6 +292,42 @@ mod tests {
             }
         }
     }
+    /// A stray Dashboard popup cannot forge a warning or suppress a background blink on other pages.
+    ///
+    /// # Panics
+    /// Fails if Debug or Logs adopts an unrelated popup phase or a missing qualification.
+    #[test]
+    fn background_pages_ignore_dashboard_phase_and_acknowledgment() {
+        let settings = LedSettings {
+            on_debug: true.into(),
+            on_logs: true.into(),
+            ..LedSettings::default()
+        };
+        for page in [Page::Debug, Page::Logs] {
+            let mut scene = PresentedScene {
+                page,
+                overlay: Some(Overlay::Critical(SensorId::Oil, false)),
+                ..PresentedScene::EMPTY
+            };
+            scene.warning.rules = 1;
+            let mut controller = LedController::new();
+            assert_eq!(controller.update(&settings, scene, true, 0, false), rgb(0, 10000, 0));
+            scene.eligible = true;
+            assert_eq!(controller.update(&settings, scene, true, 1, false), rgb(10000, 0, 0));
+            scene.overlay = Some(Overlay::Critical(SensorId::Oil, true));
+            assert_eq!(controller.update(&settings, scene, true, 201, false), rgb(0, 0, 0));
+            let mut presented = PresentedLed::new();
+            let token = FrameToken {
+                sequence: 1,
+                buffer: BufferId::First,
+            };
+            assert!(presented.submit(token, scene));
+            assert!(presented.complete(token));
+            assert_eq!(presented.warning().rules, 0);
+            assert_eq!(presented.output(true), StatusLed::Green);
+        }
+    }
+
     /// Committed warning phases override elapsed blink; clock reversal retains output and explicit Off wins.
     ///
     /// # Panics

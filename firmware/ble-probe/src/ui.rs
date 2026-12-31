@@ -147,6 +147,8 @@ fn update(
     now: u64,
     #[cfg(feature = "ngm-collector")] collection_admission: &mut Option<u32>,
 ) {
+    // Expiry wins at the deadline even if the same tick also returns the byte lease.
+    bridge::STATUS.check_owner(captures, now);
     let consumed = storage::UI_REPLY.consume(|reply| {
         if let Some(returned) = reply.buffer.take() {
             assert!(bytes.is_none(), "storage returned a second byte lease");

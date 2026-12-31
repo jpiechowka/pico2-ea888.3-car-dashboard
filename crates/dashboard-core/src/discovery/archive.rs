@@ -2279,7 +2279,7 @@ fn read_inspection(
             supervision_timeout_us: reader.u32()?,
             att_mtu: if reader.bool()? { Some(reader.u16()?) } else { None },
         };
-        if link.att_mtu.is_some_and(|length| !(23..=517).contains(&length)) {
+        if !link.mtu_valid() {
             return Err(CaptureError::InvalidData);
         }
         Some(link)
@@ -3299,9 +3299,7 @@ fn metadata_valid(metadata: &CaptureMetadata) -> Result<(), CaptureError> {
             .ended_at_ms
             .is_some_and(|end| end > metadata.captured_at_ms || metadata.started_at_ms.is_none_or(|start| end < start))
         || metadata.link.as_ref().is_some_and(|link| {
-            link.connected_at_ms > metadata.captured_at_ms
-                || metadata.started_at_ms.is_none_or(|start| link.connected_at_ms < start)
-                || metadata.ended_at_ms.is_some_and(|end| link.connected_at_ms > end)
+            link.connected_at_ms > metadata.captured_at_ms || !link.within(metadata.started_at_ms, metadata.ended_at_ms)
         })
         || (metadata.cleanup_complete || metadata.disconnect_reason.is_some()) && metadata.ended_at_ms.is_none()
         || matches!(

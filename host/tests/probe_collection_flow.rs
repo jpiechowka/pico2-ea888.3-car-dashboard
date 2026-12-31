@@ -47,7 +47,7 @@ mod tests {
         collection as protocol,
     };
     use dashboard_core::discovery::collection::{Evidence, Update};
-    use dashboard_core::discovery::{FailureReason, Probe, Request};
+    use dashboard_core::discovery::{FailureReason, Probe, Request, inspection_failed};
 
     use self::alloc::collections::VecDeque;
     use self::alloc::sync::Arc;
@@ -700,6 +700,17 @@ mod tests {
         );
         check_eq!(trace.stopped_ms, None);
         check_eq!(trace.step, Step::Closed);
+        // The real publication order, including interrupted trace delivery, must
+        // satisfy live checks as well as the older saved-summary contract.
+        let mut model = Probe::new();
+        let storage = &mut model.state_mut().inspection.collection;
+        check!(storage.start(OPEN_START));
+        *storage.as_mut().checked()? = evidence;
+        check!(!inspection_failed(&model), "clean flow rejected by live indication");
+        let active = model.state_mut().inspection.collection.as_mut().checked()?;
+        active.summary_mut().trace = None;
+        check!(active.successful(), "preserve pre-trace summary semantics");
+        check!(inspection_failed(&model), "missing live trace must block green");
         Ok(())
     }
 

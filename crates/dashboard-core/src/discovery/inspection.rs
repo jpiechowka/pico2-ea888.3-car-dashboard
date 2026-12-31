@@ -342,6 +342,23 @@ pub struct LinkInfo {
     /// Negotiated ATT MTU in bytes, or unavailable before successful exchange.
     pub att_mtu: Option<u16>,
 }
+
+impl LinkInfo {
+    /// Returns whether any observed MTU fits the capture format. The
+    /// [LE default](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v6.3/out/en/host/generic-attribute-profile--gatt-.html)
+    /// is 23 bytes. This project's upper bound is 517. Missing is valid for partial evidence only.
+    pub(super) const fn mtu_valid(self) -> bool { matches!(self.att_mtu, None | Some(23..=517)) }
+
+    /// Returns whether the connection belongs to the inclusive boot-millisecond window.
+    /// `start` is required. `end` may be absent only for unfinished evidence.
+    pub(super) fn within(
+        self,
+        start: Option<u64>,
+        end: Option<u64>,
+    ) -> bool {
+        start.is_some_and(|at| at <= self.connected_at_ms) && end.is_none_or(|at| self.connected_at_ms <= at)
+    }
+}
 /// Independent enumeration acknowledgments indexed into `Inspection::stages`.
 ///
 /// # Examples
@@ -921,6 +938,10 @@ impl Inspection {
                 self.descriptors.push(descriptor).is_ok()
             }
             InspectionItem::Link(link) => {
+                if !link.mtu_valid() {
+                    self.malformed = self.malformed.saturating_add(1);
+                    return;
+                }
                 self.link = Some(link);
                 true
             }

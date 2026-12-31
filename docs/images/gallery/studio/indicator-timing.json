@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-31",
+  "browser": "Chromium 148.0.7778.96 on Windows x64, isolated production editor",
+  "build": "trunk build --release --locked --dist target/led-audit",
+  "viewport": [
+    1440,
+    1000
+  ],
+  "device_scale_factor": 1,
+  "synthetic_readings": true,
+  "device_access": false,
+  "panel": "Device / RGB indicator, default settings, synchronized Blink",
+  "wasm": {
+    "dashboard-configurator-3f6660855a55bfcb_bg.wasm": "b923c52d059c752600b9092547f15fbdc1d875daefda08d98f6fa2f0d3b038f9",
+    "startup-worker_bg.wasm": "e6d92c42e3be2567e2eb6fc10cfc0240d14fffef3c2e70de0da2e82034447f07"
+  },
+  "images": {
+    "indicator-timing.png": {
+      "width": 952,
+      "height": 1607,
+      "sha256": "9083474e89f0b8e12e1d9eb63da1e41f037bfc0a8da2e8d5e693bf8498ba450a"
+    }
+  }
+}

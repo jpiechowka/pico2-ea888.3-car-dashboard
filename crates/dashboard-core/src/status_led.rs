@@ -172,7 +172,9 @@ impl PresentedScene {
             state.eligible |= event.visible();
             state.attention |= event.attention();
         }
-        if let Some(rules) = overlay.and_then(Overlay::warning_rules) {
+        if page == Page::Dashboard
+            && let Some(rules) = overlay.and_then(Overlay::warning_rules)
+        {
             state.warning = PresentedWarning {
                 rules,
                 event_serial: snapshot.warning_event_serial(),
@@ -395,7 +397,8 @@ impl PresentedLed {
     #[inline]
     pub const fn retire_pending(&mut self) { self.pending = None; }
 
-    /// Returns warning acknowledgment evidence from the last completed scene only.
+    /// Returns warning acknowledgment evidence from the last completed Dashboard scene
+    /// while visible. Debug and Logs cannot acknowledge stale popup metadata.
     ///
     /// # Examples
     ///
@@ -409,7 +412,12 @@ impl PresentedLed {
     /// ```
     #[must_use = "use only completed evidence for commands"]
     #[inline]
-    pub const fn warning(&self) -> PresentedWarning { self.visible.warning }
+    pub const fn warning(&self) -> PresentedWarning {
+        match self.visible.page {
+            Page::Dashboard => self.visible.warning,
+            Page::Debug | Page::Logs => PresentedScene::EMPTY.warning,
+        }
+    }
 
     /// Returns complete metadata from the last matching transfer completion.
     ///
@@ -469,7 +477,10 @@ impl PresentedLed {
         &self,
         backlight_on: bool,
     ) -> StatusLed {
-        StatusLed::for_overlay(self.visible.overlay, backlight_on)
+        StatusLed::for_overlay(
+            self.visible.overlay,
+            backlight_on && self.visible.page == Page::Dashboard,
+        )
     }
 }
 
@@ -636,7 +647,8 @@ impl LedController {
     /// Backward time returns the previous duty without mutation. Normal/warning
     /// selection changes restart the epoch; repaint or settings changes alone do not.
     /// Snoozed eligibility still selects warning policy. A committed overlay phase
-    /// controls synchronized warning blink when lit; reduced motion makes breathing
+    /// controls synchronized warning blink only on the lit Dashboard. Debug and Logs
+    /// ignore any stray popup phase and use eligible background timing. Reduced motion makes breathing
     /// solid but preserves explicit blinking. Invalid raw periods/duties/brightness
     /// clamp to `200..=10000` ms, `10..=90` percent and at most 100 percent respectively.
     ///
@@ -671,7 +683,12 @@ impl LedController {
         if self.initialized && now_ms < self.last_ms {
             return self.duty;
         }
-        let phase = scene.overlay.and_then(Overlay::warning_phase);
+        // A diagnostic page can select a background warning, but has no
+        // Dashboard popup to drive its blink or supply missing eligibility.
+        let phase = match scene.page {
+            Page::Dashboard => scene.overlay.and_then(Overlay::warning_phase),
+            Page::Debug | Page::Logs => None,
+        };
         let permitted = match scene.page {
             Page::Dashboard => scene.overlay.is_none() || phase.is_some() || settings.during_feedback,
             Page::Debug => settings.on_debug.enabled(),

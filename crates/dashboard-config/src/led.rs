@@ -27,6 +27,35 @@ pub enum LedPatternKind {
     /// Smooth triangular-cycle intensity envelope, independent of render cadence.
     Breathe,
 }
+
+impl LedPatternKind {
+    /// Returns whether elapsed time can drive this pattern. Synchronized Blink
+    /// still needs its own period when no lit warning popup supplies the phase.
+    ///
+    /// ```
+    /// use dashboard_config::LedPatternKind;
+    /// assert!(LedPatternKind::Breathe.uses_period(), "breathing envelope");
+    /// assert!(!LedPatternKind::Solid.uses_period(), "constant output");
+    /// ```
+    #[inline]
+    #[must_use = "Keep enabled timing controls in step with the selected pattern."]
+    pub const fn uses_period(self) -> bool { matches!(self, Self::Blink | Self::Breathe) }
+
+    /// Returns whether the independent on-time fraction is used in any presentation.
+    ///
+    /// ```
+    /// use dashboard_config::LedPatternKind;
+    /// assert!(LedPatternKind::Blink.uses_on_percent(), "independent blink");
+    /// assert!(
+    ///     !LedPatternKind::Breathe.uses_on_percent(),
+    ///     "smooth envelope"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "Keep Blink duty editable for background indications."]
+    pub const fn uses_on_percent(self) -> bool { matches!(self, Self::Blink) }
+}
+
 /// Retained RGB pattern; all fields remain validated even when a mode does not currently use them.
 ///
 /// # Examples

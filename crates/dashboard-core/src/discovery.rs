@@ -22,6 +22,8 @@ mod failure;
 mod faults;
 /// Bounded explicitly requested NGM identity evidence, separate from standard reads.
 pub mod identity;
+/// Portable live probe activity and indicator policy.
+mod indicator;
 /// GATT inventory admission and standard-information read allowlist.
 mod inspection;
 /// Generation-checked discovery controls and owner events.
@@ -36,6 +38,7 @@ pub use self::advertisement::*;
 pub use self::catalog::*;
 pub use self::failure::*;
 pub use self::faults::*;
+pub use self::indicator::{ProbeActivity, evidence_lost, inspection_failed};
 pub use self::inspection::*;
 pub use self::model::*;
 pub use self::scan_diagnostics::*;

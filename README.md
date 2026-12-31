@@ -622,9 +622,9 @@ landscape. The LED shows the following states.
 | Colour | Probe state |
 | --- | --- |
 | Blue | Scanning; slow blinking blue means startup/connection/inspection/cleanup |
-| Green | Current live probe completed cleanly, including allowed reads, acknowledged normal termination and no local receive fault |
-| Amber | Paused without clean live success, or browsing saved captures |
-| Purple | A local capture operation is pending |
+| Green | Clean live Details for the selected peer, including allowed reads, acknowledged normal termination and any required INFO or collection evidence |
+| Amber | Paused outside qualified live Details, including a paused ECU prompt or saved view |
+| Purple | A local capture owner is still working, even after leaving the page |
 | Slow blinking red | Only malformed scan/advertisement reports recorded since recovery; scanning may continue |
 | Steady red | A probe, capacity, storage, USB or other error was recorded; overrides slow red |
 | Fast blinking red | Terminal fault awaiting watchdog recovery |
@@ -656,7 +656,12 @@ unsaved RAM evidence and relatch red after a watchdog timeout. Saved slots are
 separate. The owner confirmed slot 1 reopening after power removal; its binary,
 JSON and text were then exported successfully over normal USB on Windows.
 Interrupted writes, endurance and broader USB qualification remain separate.
-[Full LED precedence, error scope and reboot limits](docs/vehicle/ble-probe.md#rgb-status-and-recovery).
+The ten-second overwrite prompt can expire without starting a write. If an
+actual operation takes 30 seconds, the LED latches red even after Back.
+Holding Y acknowledges the error. Purple can return while the same owner
+finishes. Wait for completion and review the generation before retrying.
+See [LED precedence and reboot limits](docs/vehicle/ble-probe.md#rgb-status-and-recovery)
+and the [event and fault tables](docs/validation/led-state-audit.md).
 
 Characteristic rejection now retains the first rejected declaration handle,
 original length and up to 19 raw bytes in live pages and saved exports. Capture
@@ -1077,7 +1082,7 @@ visible. See [startup status](docs/vehicle/startup-status.md) and
 [settings](docs/performance/settings-journal.md).
 
 [Button mappings](docs/images/gallery/studio/buttons.jpg) ·
-[RGB indicator](docs/images/gallery/studio/indicator.jpg) ·
+[RGB indicator](docs/images/gallery/studio/indicator-timing.png) ·
 [Startup and artwork](docs/configurator/visual-guide.md#startup-and-artwork) ·
 [All five themes](docs/configurator/startup-gallery.md)
 
@@ -1117,6 +1122,8 @@ Debug/Logs preserves the selected view; reboot selects the configured boot view.
 The following LED behavior describes the default policy; Device offers separate
 normal/warning Off, Solid, Blink and Breathe patterns and off-screen policy.
 Reduced motion makes Breathe solid while preserving explicit warning Blink.
+With synchronized Blink, a lit warning popup controls the phase. You can
+still set the period and on-time for startup and background indications.
 See [LED policy](docs/configurator/led-policy-design.md).
 
 Debug keeps its legacy 5% control scale and 1.5-second toggle popup. Button
