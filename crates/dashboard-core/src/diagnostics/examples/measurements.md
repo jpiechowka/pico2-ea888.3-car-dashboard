@@ -14,7 +14,14 @@ let request = WarningCommand {
 let result = Vehicle::new(OfflinePort::disconnected(), Profile::UNQUALIFIED, 0);
 assert!(result.is_ok(), "valid responder");
 if let Ok(mut owner) = result {
+    let first = owner.publication_identity();
     assert!(Vehicle::reset_statistics(&mut owner, 7), "fresh reset");
+    assert_ne!(owner.publication_identity(), first, "reset invalidates the proof");
+    assert_eq!(
+        owner.publication_identity(),
+        owner.snapshot().publication_identity(),
+        "snapshot includes the reset"
+    );
     assert!(!Vehicle::reset_statistics(&mut owner, 7), "duplicate");
     assert_eq!(
         Vehicle::snapshot(&owner).reset_generation(),

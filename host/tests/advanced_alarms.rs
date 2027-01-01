@@ -173,6 +173,42 @@ mod tests {
         check!(replacement.snapshot().warning_run_id() != model.snapshot().warning_run_id());
         Ok(())
     }
+    /// A partial command sets independent deadlines. A reversed tick clears the remaining one and preserves latches.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid fixture, leaked acknowledgment, stale snooze or lost episode.
+    #[test]
+    fn partial_snooze_expiry_and_reversal_preserve_other_episode_state() -> Result<(), String> {
+        let mut draft = config(true, 5)?.config().clone();
+        let mut sibling = draft.widgets.first().checked()?.clone();
+        sibling.id = 2;
+        sibling.placement.column = 1;
+        sibling.warning.advanced.snooze_s = 10;
+        draft.widgets.push(sibling).checked()?;
+        let settings = validate(draft).checked()?;
+        let mut model = AcquisitionModel::demo_configured(&settings);
+        sample(&mut model, 3., 0)?;
+        sample(&mut model, 3., 100)?;
+        let cmd = WarningCommand {
+            rules: 7,
+            ..command(&model, 1)?
+        };
+        let outcome = model.apply_warning_command(cmd, 100);
+        check_eq!((outcome.accepted, outcome.rejected), (3, 4));
+        for (at, mask) in [(5099, 3_u8), (5100, 2), (5098, 0), (10_100, 0)] {
+            model.tick(at);
+            let before = model.snapshot();
+            for slot in 0..2 {
+                let entry = before.warning_eligibility(index(slot)?, at);
+                check!(entry.latched && entry.acknowledged);
+                check_eq!(entry.attention_gate == Attention::Snoozed, mask & (1_u8 << slot) != 0);
+            }
+            model.tick(at);
+            check_eq!(before.publication_identity(), model.snapshot().publication_identity());
+        }
+        Ok(())
+    }
+
     /// A requester owns one pending command and consumes only one matching producer result.
     ///
     /// # Errors
@@ -251,13 +287,12 @@ mod tests {
         check!(model.snapshot().warning_eligibility(index(1)?, 300).attention());
         Ok(())
     }
-    /// All 64 widget rules receive independent event serials and acknowledgment bits, including bit 63.
+    /// Returns eight complete views of independent latching rules with `seconds` of snooze per acknowledgment.
     ///
     /// # Errors
-    /// Returns an error for an aliased rule bit or command routed to the wrong sensor.
-    #[test]
-    fn all64_rules_and_rule63_commands_do_not_alias_channels() -> Result<(), String> {
-        let seed = config(true, 0)?.config().clone();
+    /// Returns an error if the layout or warning policy fails admission.
+    fn full_bank(seconds: u16) -> Result<ValidatedConfig, String> {
+        let seed = config(true, seconds)?.config().clone();
         let mut draft = seed.clone();
         draft.widgets.clear();
         draft.views.clear();
@@ -272,14 +307,23 @@ mod tests {
                 .checked()?;
             for cell in 0..8 {
                 let mut w = seed.widgets.first().checked()?.clone();
-                w.id = (u16::from(view) - 1) * 8 + u16::from(cell) + 1;
+                w.id = u16::try_from(draft.widgets.len()).checked()?.strict_add(1);
                 w.view = view;
                 w.placement.column = cell & 3;
                 w.placement.row = cell >> 2_u8;
                 draft.widgets.push(w).checked()?;
             }
         }
-        let settings = validate(draft).checked()?;
+        validate(draft).checked()
+    }
+
+    /// All 64 widget rules receive independent event serials and acknowledgment bits, including bit 63.
+    ///
+    /// # Errors
+    /// Returns an error for an aliased rule bit or command routed to the wrong sensor.
+    #[test]
+    fn all64_rules_and_rule63_commands_do_not_alias_channels() -> Result<(), String> {
+        let settings = full_bank(0)?;
         let mut model = AcquisitionModel::demo_configured(&settings);
         sample(&mut model, 3., 0)?;
         sample(&mut model, 3., 100)?;
@@ -296,6 +340,48 @@ mod tests {
         check!(model.snapshot().warning_eligibility(index(63)?, 100).acknowledged);
         Ok(())
     }
+    /// Reactivating every slot interrupts all snoozes while retaining a distinct serial per slot.
+    ///
+    /// # Errors
+    /// Returns an error for stale attention, premature cancellation or a lost episode fence.
+    #[test]
+    fn simultaneous_reactivation_interrupts_every_snooze_and_preserves_serial_order() -> Result<(), String> {
+        let settings = full_bank(5)?;
+        let mut model = AcquisitionModel::demo_configured(&settings);
+        sample(&mut model, 3., 0)?;
+        sample(&mut model, 3., 100)?;
+        let all = WarningCommand {
+            rules: u64::MAX,
+            ..command(&model, 1)?
+        };
+        check_eq!(model.apply_warning_command(all, 100).accepted, u64::MAX);
+        sample(&mut model, 0., 200)?;
+        sample(&mut model, 0., 300)?;
+        sample(&mut model, 3., 400)?;
+        let before = model.snapshot();
+        sample(&mut model, 3., 500)?;
+        let after = model.snapshot();
+        check_eq!(after.warning_event_serial(), 128);
+        for slot in 0..MAX_WIDGETS {
+            let rule = index(slot)?;
+            check_eq!(before.warning_eligibility(rule, 400).attention_gate, Attention::Snoozed);
+            let active = after.warning_eligibility(rule, 500);
+            check!(active.latched && !active.acknowledged && active.attention());
+            check_eq!(active.attention_gate, Attention::Enabled);
+        }
+        let receipt = model.apply_warning_command(
+            WarningCommand {
+                request_id: 2,
+                observed_event_serial: 96,
+                ..all
+            },
+            500,
+        );
+        check_eq!(receipt.accepted, 0x0000_0000_FFFF_FFFF);
+        check_eq!(receipt.rejected, 0xFFFF_FFFF_0000_0000);
+        Ok(())
+    }
+
     /// Ticks cannot confirm clear dwell; an admitted clear sample or stale expiry hides an unlatched warning.
     ///
     /// # Errors

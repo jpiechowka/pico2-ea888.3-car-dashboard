@@ -13,7 +13,7 @@ use super::client::{self, TxAction};
 use super::longan::{BridgeError, RawRecord, Rx12};
 use super::polling::{Counters, PreparedSession, Session, SessionError};
 use super::serial_tx::{self, Completion, Pump, Work};
-use crate::acquisition::DashboardSnapshot;
+use crate::acquisition::{DashboardSnapshot, PublicationIdentity};
 use crate::warning_state::{CommandResult, WarningCommand};
 
 /// Explicit finite replay endpoint for offline port tests.
@@ -493,6 +493,14 @@ impl<'config, P: Port> Vehicle<'config, P> {
     #[must_use = "Use the coherent measurement snapshot."]
     #[inline]
     pub fn snapshot(&self) -> DashboardSnapshot { self.session.snapshot() }
+
+    /// Returns the current measurement publication proof before copying a snapshot.
+    /// A missing origin or exhausted revision requires sending. Link changes and
+    /// explicit maintenance publications must still be delivered independently.
+    #[cfg_attr(doc, doc = include_str!("examples/measurements.md"))]
+    #[must_use = "compare the proof before skipping a normal measurement publication"]
+    #[inline]
+    pub fn publication_identity(&self) -> Option<PublicationIdentity> { self.session.publication_identity() }
 
     /// Returns lifetime per-PID request/timing summaries; histogram scans are bounded.
     #[cfg_attr(doc, doc = include_str!("examples/owner.md"))]

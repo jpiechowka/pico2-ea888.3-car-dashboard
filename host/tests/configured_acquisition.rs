@@ -33,6 +33,51 @@ mod tests {
 
     use super::checks::{Checked as _, check, check_eq};
 
+    /// Compare the producer proof with every actual frame in a minute of empty and synthetic service.
+    ///
+    /// # Errors
+    /// Returns an error on missing owner identity, overlooked expiry/reset or unexpected duplicate.
+    #[test]
+    fn producer_proof_tracks_every_idle_demo_and_wired_publication() -> Result<(), String> {
+        use dashboard_core::demo;
+        use dashboard_core::diagnostics::service::{OfflinePort, Profile, Vehicle};
+
+        let config = validate(default_config()).checked()?;
+        for (synthetic, step, expected) in [(false, 100, 30), (true, 10, 6000)] {
+            let mut model = if synthetic {
+                AcquisitionModel::demo_configured(&config)
+            } else {
+                AcquisitionModel::configured(&config, 0x7E8)
+            };
+            let mut previous = None;
+            let mut sends = 0_u32;
+            for now in (0..60_000).step_by(step) {
+                if synthetic {
+                    check!(model.ingest_batch(demo::values(now), now));
+                    check!(model.ingest_ignition_demo(demo::ignition_values(now), now));
+                }
+                model.tick(now);
+                let proof = model.publication_identity().checked()?;
+                check_eq!(Some(proof), model.snapshot().publication_identity());
+                if previous != Some(proof) {
+                    previous = Some(proof);
+                    sends += 1;
+                }
+            }
+            check_eq!(sends, expected);
+            check!(model.reset_statistics(1));
+            check!(model.publication_identity() != previous);
+            check_eq!(model.publication_identity(), model.snapshot().publication_identity());
+        }
+        let mut wired = Vehicle::new(OfflinePort::disconnected(), Profile::UNQUALIFIED, 0).checked()?;
+        let first = wired.publication_identity().checked()?;
+        check_eq!(Some(first), wired.snapshot().publication_identity());
+        check!(wired.reset_statistics(1));
+        check!(Some(first) != wired.publication_identity());
+        check_eq!(wired.publication_identity(), wired.snapshot().publication_identity());
+        Ok(())
+    }
+
     /// Completes `tx` on `session` at `now` ms, then injects single-frame `data` from 0x7E8 one ms later.
     ///
     /// Uses transport epoch 1 with a maximum of seven single-frame payload bytes.

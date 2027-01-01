@@ -207,6 +207,25 @@ pub struct PublicationIdentity {
     diagnostics: CacheExhaustionStatus,
 }
 
+impl PublicationIdentity {
+    /// Combine the producer `origin`, publication `revision` and current cache `diagnostics`.
+    /// An absent origin or exhausted zero revision requires an unconditional publication.
+    ///
+    /// A graph can lose its identity without a new measurement.
+    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
+    fn from_parts(
+        origin: Option<NonZeroU32>,
+        revision: u64,
+        diagnostics: CacheExhaustionStatus,
+    ) -> Option<Self> {
+        Some(Self {
+            origin: origin?,
+            revision: NonZeroU64::new(revision)?,
+            diagnostics,
+        })
+    }
+}
+
 /// Coherent acquisition publication; consumers evaluate freshness at their own
 /// monotonic time and never advance producer warning dwell by redrawing.
 ///
@@ -461,11 +480,7 @@ impl DashboardSnapshot {
     #[inline]
     #[must_use = "compare proofs before skipping a publication"]
     pub fn publication_identity(&self) -> Option<PublicationIdentity> {
-        Some(PublicationIdentity {
-            origin: self.origin?,
-            revision: NonZeroU64::new(self.publication)?,
-            diagnostics: self.cache_exhaustion,
-        })
+        PublicationIdentity::from_parts(self.origin, self.publication, self.cache_exhaustion)
     }
 
     /// Returns the nonzero revision through `u64::MAX`, independent of sample sequence and reset generation.
@@ -1182,12 +1197,8 @@ impl AcquisitionState {
             self.publish_change();
         }
         self.update_alarms(config, now);
-        if let Some(engine) = self.alarms.configured_mut() {
-            let before = engine.snapshot();
-            engine.expire(now);
-            if before != engine.snapshot() {
-                self.publish_change();
-            }
+        if self.alarms.configured_mut().is_some_and(|engine| engine.expire(now)) {
+            self.publish_change();
         }
     }
 
@@ -2445,6 +2456,31 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
         self.state.cache_exhaustion_status(self.configuration())
     }
 
+    /// Returns the current snapshot identity without copying the measurements.
+    /// Compare only within the same producer step. A missing origin or exhausted
+    /// revision returns `None` and requires sending the snapshot.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// let owner = AcquisitionOwner::new();
+    /// assert_eq!(
+    ///     owner.publication_identity(),
+    ///     owner.snapshot().publication_identity(),
+    ///     "same producer and exhaustion state"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "compare complete proofs only while the producer remains unchanged"]
+    pub fn publication_identity(&self) -> Option<PublicationIdentity> {
+        PublicationIdentity::from_parts(
+            self.state.origin,
+            self.state.publication,
+            self.cache_exhaustion_status(),
+        )
+    }
+
     #[inline(never)]
     /// Returns a coherent presentation copy; caller ticks timed state before
     /// publication and readers still qualify freshness against their current clock.
@@ -2730,10 +2766,12 @@ mod cache_tests {
         model.state.publish_change();
         let mut displayed = model.snapshot();
         assert_eq!(displayed.publication_revision(), Some(u64::MAX));
+        assert_eq!(model.publication_identity(), displayed.publication_identity());
         model.tick(6_000);
         let exhausted = model.snapshot();
         assert_eq!(exhausted.publication_revision(), None);
         assert_eq!(exhausted.publication_identity(), None);
+        assert_eq!(model.publication_identity(), None);
         assert_eq!(exhausted.sequence, displayed.sequence);
         assert!(displayed.accept(exhausted));
         assert!(displayed.accept(exhausted)); // Explicit conservative fallback.
@@ -2919,6 +2957,7 @@ mod cache_tests {
         model.state.origin = issuer.issue().ok();
         assert_eq!(issuer.issue(), Err(()));
         let exhausted = CacheExhaustionStatus::from_cause(CacheExhaustionCause::AcquisitionIssuer);
+        assert_eq!(model.publication_identity(), None);
         assert_eq!(model.snapshot().cache_exhaustion_status(), exhausted);
         assert!(model.reset_statistics(1), "first reset must be accepted");
         assert!(!model.ingest_batch([f32::NAN; 8], 0), "reject an all-invalid batch");
@@ -2945,6 +2984,7 @@ mod cache_tests {
         check_eq!(before.cache_exhaustion_status(), CacheExhaustionStatus::EMPTY);
         model.state.sensors[1].reset_graph();
         let failed = model.snapshot();
+        check_eq!(model.publication_identity(), failed.publication_identity());
         check_eq!(failed.sequence, before.sequence);
         check_eq!(failed.reset_generation, before.reset_generation);
         check!(

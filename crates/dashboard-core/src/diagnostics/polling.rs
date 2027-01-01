@@ -11,7 +11,7 @@ use super::CanFrame;
 use super::client::{Client, Event, Failure, Response, TransactionError, TxAction, TxToken};
 use super::obd::{self, Capabilities, Decoded, Support};
 use super::request::Request;
-use crate::acquisition::{AcquisitionModel, DashboardSnapshot};
+use crate::acquisition::{AcquisitionModel, DashboardSnapshot, PublicationIdentity};
 use crate::metrics::{Distribution, Histogram};
 use crate::samples::{Quality, Sample, SensorId, Source};
 use crate::warning_state::{CommandResult, WarningCommand};
@@ -463,6 +463,13 @@ impl<'config> Session<'config> {
     #[must_use = "a copied snapshot carries the coherent publication state"]
     #[inline]
     pub fn snapshot(&self) -> DashboardSnapshot { self.model.snapshot() }
+
+    /// Return the current acquisition proof without copying measurements, or `None`
+    /// when the session must publish unconditionally. Link state is independent.
+    ///
+    /// An offline session receives a fresh proof after a statistics reset.
+    /// See [`producer_proof_tracks_every_idle_demo_and_wired_publication`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/configured_acquisition.rs).
+    pub(crate) fn publication_identity(&self) -> Option<PublicationIdentity> { self.model.publication_identity() }
 
     /// Presentation advances even when transport is offline or parked.
     /// `now` is monotonic milliseconds passed to shared expiry/history/warning logic;

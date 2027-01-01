@@ -102,14 +102,19 @@ fn configured_model(resources: &Resources) -> AcquisitionModel<&'static views::V
 /// Publishes `model` through `sender` only when its identity differs from `previous`, or identity is
 /// unavailable.
 ///
-/// Updates `previous` after the coherent copy; separating the call frame avoids carrying snapshot
-/// copies during construction.
+/// A missing `previous` forces a copy during maintenance. Outside Demo the producer
+/// checks the proof before building the snapshot. Demo normally changes every tick.
+/// Update `previous` only after sending. This frame keeps copies out of construction.
 fn publish_snapshot(
     #[cfg(feature = "longan-rx12")] model: &Vehicle<'_, longan::HardwarePort>,
     #[cfg(not(feature = "longan-rx12"))] model: &AcquisitionModel<&views::ValidatedConfig>,
     sender: &watch::DynSender<'_, DashboardSnapshot>,
     previous: &mut Option<acquisition::PublicationIdentity>,
 ) {
+    #[cfg(not(feature = "demo"))]
+    if previous.is_some() && *previous == model.publication_identity() {
+        return;
+    }
     let snapshot = model.snapshot();
     let identity = snapshot.publication_identity();
     if identity.is_none() || *previous != identity {

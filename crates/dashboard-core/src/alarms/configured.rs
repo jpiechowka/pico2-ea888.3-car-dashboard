@@ -842,6 +842,7 @@ impl RuleEngineState {
         ignition: (&IgnitionSnapshot, u64),
     ) {
         let backwards = now < self.last_ms;
+        let mut interrupt_snoozes = backwards;
         if !backwards {
             self.last_ms = now;
             self.alerts.evaluated_at = now;
@@ -906,17 +907,16 @@ impl RuleEngineState {
                 if widget.warning.advanced.latch {
                     state.flags |= LATCHED;
                 }
-                // Every new episode interrupts all snoozes, including out-of-view rules.
-                for item in &mut self.states {
-                    item.snooze_until_ms = 0;
-                }
+                interrupt_snoozes = true;
                 continue;
             }
             if state.flags & (CLEARED | ACKNOWLEDGED) == CLEARED | ACKNOWLEDGED {
                 state.flags &= !LATCHED;
             }
         }
-        if backwards {
+        // Raw dwell and activation never read a snooze. No command can interleave,
+        // so interrupt every view once before publishing the new episode masks.
+        if interrupt_snoozes && self.alerts.snoozed != 0 {
             for item in &mut self.states {
                 item.snooze_until_ms = 0;
             }
@@ -978,22 +978,29 @@ impl RuleEngineState {
         status
     }
 
-    /// Clears expired snoozes at monotonic `now` milliseconds, or every snooze
-    /// on reversal relative to last raw evaluation, then refreshes masks. Does not
-    /// clear remembered latches or promote unavailable raw measurements.
+    /// Clears snoozes due at `now` milliseconds, or all on reversal relative
+    /// to the last raw evaluation. Returns whether the attention mask changed.
+    /// Input evaluation and accepted commands already rebuilt the masks and
+    /// packed membership. Expiry changes only deadlines and their matching bits.
     ///
     /// A saturated snooze remains active one millisecond before the maximum clock and expires there.
     /// See [`snooze_saturates_at_maximum_clock_and_expiry_resumes_attention`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/advanced_alarms.rs).
     pub(crate) fn expire(
         &mut self,
         now: u64,
-    ) {
-        for item in &mut self.states {
+    ) -> bool {
+        let before = self.alerts.snoozed;
+        let mut pending = before;
+        while let Some(slot) = next_enabled(&mut pending) {
+            let Some(item) = self.states.get_mut(slot) else {
+                continue;
+            };
             if now < self.last_ms || now >= item.snooze_until_ms {
                 item.snooze_until_ms = 0;
+                self.alerts.snoozed &= !(1_u64 << slot);
             }
         }
-        self.refresh_masks();
+        before != self.alerts.snoozed
     }
 
     /// Applies fenced acknowledgment `command` using immutable `config`, current
@@ -1320,6 +1327,50 @@ mod tests {
         bank.refresh_masks();
         assert_eq!(bank.alerts.channels.first(), Some(&0xA0), "clearing even preserves odd");
         assert_eq!(bank.alerts.identity(MAX_WIDGETS), None, "reject overflow");
+    }
+
+    /// Expiring sparse and full snooze masks leaves packed cylinder identities and unrelated episode flags intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics on early expiry, stale bits after reversal or collateral publication changes.
+    #[test]
+    fn snooze_expiry_touches_only_due_attention_bits() {
+        let mut bank = RuleEngineState::EMPTY;
+        bank.last_ms = 25;
+        for (slot, (episode, status)) in bank.states.iter_mut().zip(&mut bank.alerts.states).enumerate() {
+            let members = if slot.is_multiple_of(2) { 5 } else { 10 };
+            episode.raw.flags = LATCHED | ACKNOWLEDGED;
+            episode.raw.group_members = members;
+            episode.snooze_until_ms = if slot.is_multiple_of(2) { 50 } else { 75 };
+            *status = PublishedStatus::new(Status::Active, true, members);
+        }
+        bank.refresh_masks();
+        let mut expected = bank.snapshot();
+        assert_eq!(expected.snoozed, u64::MAX, "all deadlines admitted");
+        assert_eq!(expected.channels, [0xA5; IDENTITY_BYTES], "packed even/odd members");
+        for (now, mask) in [
+            (49, u64::MAX),
+            (50, 0xAAAA_AAAA_AAAA_AAAA),
+            (74, 0xAAAA_AAAA_AAAA_AAAA),
+            (24, 0),
+            (75, 0),
+        ] {
+            assert_eq!(
+                bank.expire(now),
+                expected.snoozed != mask,
+                "publish only a changed mask"
+            );
+            expected.snoozed = mask;
+            assert_eq!(bank.snapshot(), expected, "only due snoozes may change at {now}");
+            for (slot, item) in bank.states.iter().enumerate() {
+                assert_eq!(
+                    item.snooze_until_ms != 0,
+                    mask & (1_u64 << slot) != 0,
+                    "deadline and mask must agree at {now} in slot {slot}"
+                );
+            }
+        }
     }
 
     /// An acknowledgment for an unused slot stays rejected even when a stale internal episode bit is present.
