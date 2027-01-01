@@ -270,6 +270,9 @@ fn format_lane<'lane>(
 ///
 /// [`reused_line_lane_preserves_prefixes_and_replaces_prefilled_text`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/render.rs)
 /// checks the last complete UTF-8 write survives row overflow.
+// One out-of-line writer for evidence and header rows. Inlining into the
+// evidence callback duplicated the formatting loop and its ARM stack charge.
+#[inline(never)]
 fn line_into<'lane>(
     scratch: &'lane mut String<50>,
     args: Arguments<'_>,
