@@ -555,16 +555,22 @@ impl DamagePlan {
         let stride = usize::from(width).strict_mul(2);
         let tile_bytes = usize::from(TILE).strict_mul(2);
         for y in (0..geometry.height()).step_by(usize::from(TILE)) {
-            let first = usize::from(y).strict_mul(stride);
-            let band_end = first.strict_add(usize::from(TILE).strict_mul(stride));
-            if let (Some(before), Some(after)) = (previous.get(first..band_end), current.get(first..band_end))
-                && before == after
-            {
+            // Prove complete leading rows once. Retesting an entire band on
+            // a late mismatch almost doubled reads for sparse vertical changes.
+            let bottom = y.strict_add(TILE);
+            let Some(first_dirty) = (y..bottom).find(|&row| {
+                let offset = usize::from(row).strict_mul(stride);
+                let limit = offset.strict_add(stride);
+                match (previous.get(offset..limit), current.get(offset..limit)) {
+                    (Some(before), Some(after)) => before != after,
+                    _ => true,
+                }
+            }) else {
                 continue;
-            }
+            };
             let changed = |x: u16| {
                 let column = usize::from(x).strict_mul(2);
-                (y..y.strict_add(TILE)).any(|row| {
+                (first_dirty..bottom).any(|row| {
                     let start = usize::from(row).strict_mul(stride).strict_add(column);
                     let end = start.strict_add(tile_bytes);
                     match (previous.get(start..end), current.get(start..end)) {

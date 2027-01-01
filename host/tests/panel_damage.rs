@@ -213,6 +213,34 @@ mod tests {
         Ok(())
     }
 
+    /// A mismatch on the last row still covers the full height of its tile.
+    /// Dirty columns on different rows of the same band must all survive.
+    ///
+    /// # Errors
+    /// Return missing rows, leading gaps or incorrect transfer bounds.
+    #[test]
+    fn clean_prefix_rows_never_shrink_the_tile_or_hide_later_columns() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in Geometry::ALL {
+            let stride = usize::from(geometry.width()).strict_mul(2);
+            for first in 0_usize..16 {
+                let mut panel = Box::<FrameBuffer>::default();
+                let mut next = Box::<FrameBuffer>::default();
+                *next.get_mut(first.strict_mul(stride)).checked()? = 1;
+                *next.get_mut(16_usize.strict_mul(stride).strict_sub(1)).checked()? = 2;
+                let plan = DamagePlan::for_completed(geometry, &panel, &next);
+                check_eq!(plan.regions().len(), 2);
+                check_eq!(plan.bytes(), 1024);
+                for region in plan.regions() {
+                    check_eq!(region.rows(), [0_u16.to_be_bytes(), 15_u16.to_be_bytes()]);
+                }
+                apply(&mut panel, &next, &plan)?;
+                check!(panel.as_ref() == next.as_ref());
+            }
+        }
+        Ok(())
+    }
+
     /// Two payload bytes per pixel, alternating clean separators, gaps, exact
     /// 128-start and 75% cutoffs. The earliest window extends below the last.
     ///
