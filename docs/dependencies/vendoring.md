@@ -55,6 +55,13 @@ matched our base versions. Those release links follow the latest version.
 - **Later collector work.** The [31 December L2CAP change](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/commit/c2add4e5b6573f10267f1518518e7d39de35aaff)
   added reply preparation to our local Trouble 0.8.0. It did not change the
   published base or the controller firmware.
+- **Local Bluetooth TX optimization.** The [CYW43 overlay](../../firmware/vendor/cyw43/LOCAL_PATCHES.md#contiguous-bluetooth-transmit-records)
+  serializes the ring header and HCI payload in the same fixed slot. Ring wraps,
+  backplane windows, queue pressure and fault recovery remain explicit. This
+  patch retains cyw43 0.7.0 and all three radio binaries. The standalone
+  [TX failure test](../../firmware/vendor/cyw43/src/bluetooth_tx_tests.rs)
+  directly imports the already locked `embedded-io` 0.7.1 writer trait through
+  a development dependency. The product dependency graphs are unchanged.
 
 For the next update, check the selected versions and paths in the
 [firmware lockfile](../../firmware/Cargo.lock) and with

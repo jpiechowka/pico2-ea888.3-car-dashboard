@@ -65,3 +65,4 @@ features = ["defmt", "firmware-logs"]
 embassy-time = { version = "0.5.1", features = ["std", "generic-queue-8"] }
 critical-section = { version = "1", features = ["std"] }
 bt-hci = "0.10"
+embedded-io = "=0.7.1"

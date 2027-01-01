@@ -81,14 +81,18 @@ pub(crate) struct BtRunner<'d> {
 }
 
 // HCI command <= 3 + 255 bytes, event <= 2 + 255, linked ACL <= 4 + 251.
-// The largest rounded payload (260) plus indicator (1) fits 272. The GSPI
-// ring header is separate. Larger packets fail explicitly, never truncate.
-/// Per-slot byte capacity including HCI indicator and rounded payload: 272 for Bluetooth-only, otherwise 1024.
+// The largest rounded payload (260) plus the TX ring header (4) fits 272.
+// Larger packets fail explicitly, never truncate.
+/// Per-slot capacity: 272 bytes for Bluetooth-only, otherwise 1024.
 const BT_HCI_MTU: usize = if cfg!(feature = "bluetooth-only") { 272 } else { 1024 };
+/// TX reserves a little-endian 24-bit payload length immediately before the HCI indicator.
+const TX_PREFIX: usize = 3;
+/// The indicator is the last byte of the four-byte ring header.
+const TX_HEADER: usize = TX_PREFIX + 1;
 
-/// One initialized HCI packet slot; ring header is separate from this buffer.
+/// One initialized slot. The HCI indicator starts at byte zero on RX and byte three on TX.
 pub(crate) struct BtPacketBuf {
-    /// Meaningful prefix length including one indicator byte; zero is the fault wake sentinel.
+    /// Logical HCI bytes including the indicator, excluding the TX prefix and padding. Zero is the RX fault sentinel.
     pub(crate) len: usize,
     /// Fixed storage; TX explicitly zeroes bytes between logical and rounded payload end before transfer.
     pub(crate) buf: [u8; BT_HCI_MTU],
@@ -294,7 +298,8 @@ impl<'a> BtRunner<'a> {
 
     /// Attempts the queued HCI packet through `bus`; returns without consumption if ring space is insufficient or already faulted.
     /// Requires a nonempty valid queued packet (otherwise panics). Invalid peer pointers latch fault.
-    /// Header, payload, producer pointer and interrupt publish in order; only then is the queue consumed.
+    /// Write one contiguous record, split only at ring wrap. Publish the pointer then toggle the interrupt
+    /// before releasing the slot. The backplane adapter still splits on its own chunk and window limits.
     /// Cancellation after progress can desynchronize local/device pointers and must not be used to park the owner.
     pub(crate) async fn hci_write(&mut self, bus: &mut impl Bus) {
         if self.faulted.get() {
@@ -304,11 +309,15 @@ impl<'a> BtRunner<'a> {
 
         // NOTE(unwrap): we only call this when we do have a packet in the queue.
         let buf = self.tx_chan.try_receive().unwrap();
-        debug!("HCI TX: type {}, {} bytes", buf.buf[0], buf.len);
+        debug!("HCI TX: type {}, {} bytes", buf.buf[TX_PREFIX], buf.len);
 
-        let len = buf.len as u32 - 1; // len doesn't include hci type byte
-        let rounded_len = round_up(len, 4);
-        let total_len = 4 + rounded_len;
+        // The serialized HCI length includes the indicator, but the firmware length does not.
+        let payload_len = buf.len - 1;
+        let record_len = TX_HEADER + payload_len.next_multiple_of(4);
+        let (Ok(len), Ok(total_len)) = (u32::try_from(payload_len), u32::try_from(record_len)) else {
+            self.fail_transport();
+            return;
+        };
 
         let read_pointer = bus.bp_read32(self.addr + BTSDIO_OFFSET_HOST2BT_OUT).await;
         if !valid_ring_pointer(read_pointer) {
@@ -325,35 +334,21 @@ impl<'a> BtRunner<'a> {
             return;
         }
 
-        // Build header
-        let mut header = [0u8; 4];
-        header[0] = len as u8;
-        header[1] = (len >> 8) as u8;
-        header[2] = (len >> 16) as u8;
-        header[3] = buf.buf[0]; // HCI type byte
-
-        // Write header
-        let addr = self.addr + BTSDIO_OFFSET_HOST_WRITE_BUF + self.h2b_write_pointer;
-        bus.bp_write(addr, &header).await;
-        self.h2b_write_pointer = (self.h2b_write_pointer + 4) % BTSDIO_FWBUF_SIZE;
-
-        // Write payload.
-        // Explicitly clear padding; never send bytes left by a previous packet.
-        buf.buf[1 + len as usize..1 + rounded_len as usize].fill(0);
-        let payload = &buf.buf[1..][..rounded_len as usize];
-        if self.h2b_write_pointer as usize + payload.len() > BTSDIO_FWBUF_SIZE as usize {
-            // wraparound
-            let n = BTSDIO_FWBUF_SIZE - self.h2b_write_pointer;
-            let addr = self.addr + BTSDIO_OFFSET_HOST_WRITE_BUF + self.h2b_write_pointer;
-            bus.bp_write(addr, &payload[..n as usize]).await;
-            let addr = self.addr + BTSDIO_OFFSET_HOST_WRITE_BUF;
-            bus.bp_write(addr, &payload[n as usize..]).await;
-        } else {
-            // no wraparound
-            let addr = self.addr + BTSDIO_OFFSET_HOST_WRITE_BUF + self.h2b_write_pointer;
-            bus.bp_write(addr, payload).await;
+        let record = &mut buf.buf[..record_len];
+        record[..TX_PREFIX].copy_from_slice(&len.to_le_bytes()[..TX_PREFIX]);
+        record[TX_HEADER + payload_len..].fill(0);
+        let base = self.addr + BTSDIO_OFFSET_HOST_WRITE_BUF;
+        let contiguous = total_len.min(BTSDIO_FWBUF_SIZE - self.h2b_write_pointer);
+        let Ok(first_len) = usize::try_from(contiguous) else {
+            self.fail_transport();
+            return;
+        };
+        let (first, wrapped) = record.split_at(first_len);
+        bus.bp_write(base + self.h2b_write_pointer, first).await;
+        if !wrapped.is_empty() {
+            bus.bp_write(base, wrapped).await;
         }
-        self.h2b_write_pointer = (self.h2b_write_pointer + payload.len() as u32) % BTSDIO_FWBUF_SIZE;
+        self.h2b_write_pointer = (self.h2b_write_pointer + total_len) % BTSDIO_FWBUF_SIZE;
 
         // Update pointer.
         bus.bp_write32(self.addr + BTSDIO_OFFSET_HOST2BT_IN, self.h2b_write_pointer)
@@ -529,8 +524,9 @@ impl<'d> bt_hci_transport::Transport for BtDriver<'d> {
     /// Faults return BrokenPipe; serialization errors return Other without publishing the partial slot.
     fn write<T: PacketToController>(&self, val: &T) -> impl Future<Output = Result<(), Self::Error>> {
         async {
-            // Indicator + rounded payload must fit even on the largest packet.
-            if val.size() > (BT_HCI_MTU - 1) & !3 {
+            // Both capacities are word multiples. Reserving the complete header
+            // retains the existing 268 or 1020 byte rounded payload limit.
+            if val.size() > BT_HCI_MTU - TX_HEADER {
                 return Err(Error::Io(ErrorKind::InvalidInput));
             }
             if self.faulted.get() {
@@ -542,12 +538,12 @@ impl<'d> bt_hci_transport::Transport for BtDriver<'d> {
             if self.faulted.get() {
                 return Err(Error::Io(ErrorKind::BrokenPipe));
             }
-            let buf_len = buf.buf.len();
-            let mut slice = &mut buf.buf[..];
+            let mut slice = &mut buf.buf[TX_PREFIX..];
+            let capacity = slice.len();
             WithIndicator::new(val)
                 .write_hci(&mut slice)
                 .map_err(|_| Error::Io(ErrorKind::Other))?;
-            buf.len = buf_len - slice.len();
+            buf.len = capacity - slice.len();
             ch.send_done();
             Ok(())
         }
@@ -571,7 +567,7 @@ impl BtDriver<'_> {
         let mut tx = self.tx.try_lock().unwrap();
         let buf = tx.try_send().unwrap();
         buf.len = 5;
-        buf.buf[..5].copy_from_slice(&[1, 0, 0, 0, 0]);
+        buf.buf[TX_PREFIX..TX_PREFIX + 5].copy_from_slice(&[1, 0, 0, 0, 0]);
         tx.send_done();
     }
 }
@@ -579,6 +575,10 @@ impl BtDriver<'_> {
 #[cfg(test)]
 #[path = "bluetooth_ring_tests.rs"]
 mod ring_tests;
+
+#[cfg(test)]
+#[path = "bluetooth_tx_tests.rs"]
+mod tx_tests;
 
 #[cfg(test)]
 /// Packet-capacity, fault wakeup, ring-boundary and patch-upload regressions without hardware.

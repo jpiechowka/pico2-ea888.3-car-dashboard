@@ -47,8 +47,9 @@ Rust files. Generated Cargo `target` output is excluded from source provenance.
 
 Bluetooth-only CYW retains four RX and four TX slots, each 272 bytes. Commands
 need at most 258 bytes, events 257, and the configured ACL payload 251 plus its
-four-byte header. Rounded payload 260 plus the packet indicator fits 272; the
-four-byte GSPI ring header is separate. Oversize input faults instead of being
+four-byte header. In the reviewed October build the rounded 260-byte payload
+and indicator fit 272, with a separate GSPI header. The [later TX change](../../firmware/vendor/cyw43/LOCAL_PATCHES.md#contiguous-bluetooth-transmit-records)
+places the complete four-byte header inside that same slot. Oversize input faults instead of being
 truncated. The general Bluetooth configuration retains 1024-byte slots.
 
 The inert Wi-Fi channel uses one 64-byte slot per direction. Zero slots are invalid

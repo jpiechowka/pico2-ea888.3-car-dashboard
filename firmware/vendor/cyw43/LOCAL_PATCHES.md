@@ -16,8 +16,8 @@ Bluetooth retains four RX and four TX slots. Bluetooth-only slots hold 272 bytes
 general Bluetooth slots retain 1024 bytes. The largest HCI command is 3 + 255 bytes,
 the largest event 2 + 255 bytes, and the linked host uses at most 251 bytes of ACL
 payload plus 4 bytes of ACL header. Round the largest payload to 260 bytes, then
-add the one-byte indicator: 261 fits 272. The GSPI four-byte ring header is stored
-separately. The locked ExternalController receive buffer is 259 bytes. Oversize
+add the four-byte TX ring header including the indicator. The resulting 264 bytes
+fit 272. The locked ExternalController receive buffer is 259 bytes. Oversize
 TX returns InvalidInput; oversize/malformed ring RX latches a transport failure.
 No packet truncation or silent stream-fragment loss is permitted.
 
@@ -230,3 +230,36 @@ SPI and SDIO implementations now share the two call sites' feature condition.
 Bluetooth still waits on the 1 ms timer with and without TX credit. The
 Bluetooth-only mock consequently has no transport wait. Public low-level
 bus traits and external IRQ implementations retain their existing methods.
+
+## Contiguous Bluetooth transmit records
+
+The [TX writer](src/bluetooth.rs) reserves three bytes before the HCI indicator
+in each existing queue slot. The runner stores the logical payload length there
+in little-endian order and zeros only the final word padding. Logical queue
+length still includes the indicator and excludes the three-byte prefix. Maximum
+payloads remain 268 and 1020 bytes. The RX layout and queue depths are unchanged.
+
+The [Pico SDK send path](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/pico_cyw43_driver/cybt_shared_bus/cybt_shared_bus.c#L306-L325)
+uses the same indicator position and length convention. Our runner checks the
+peer cursor and four-byte gap before writing one or two ring spans. The existing
+[backplane adapter](src/spi.rs) splits these again at 64 bytes or a 32 KiB
+window. The producer cursor and data-valid toggle follow the complete record.
+Only after the toggle completes may a writer reuse the slot. Ring pressure keeps
+the packet queued for service. A bad cursor still latches failure and wakes waiters.
+
+The [offline transport tests](src/bluetooth_tx_tests.rs) sweep all lengths
+and starts 0, 4088 and 4092 in both Bluetooth modes. Eleven traced cases,
+including lengths 60, 61, 64 and 65 and two backplane window offsets, use
+20 payload commands in place of 26. The count excludes register operations.
+An avoided command saves one 4-byte command word and one 4-byte status word.
+In locked cyw43-pio 0.10.0 these correspond to one DMA push and one DMA pull.
+The host trace cannot establish physical latency, RF reliability or successful
+controller delivery. No bus clock, firmware binary or upstream version changed.
+
+The standalone tests depend directly on the already locked `embedded-io`
+0.7.1 to implement the synchronous HCI writer. A synthetic packet reports
+a fitting size, fills the slot and then attempts one extra byte. The driver
+returns `Other` without publishing the partial packet. A valid Reset fixture
+reuses the slot and sends a zero pad in place of the old byte on the mock bus.
+The [test manifest](Cargo.toml) and its standalone lock add only this development
+dependency. Hardware builds retain their previous normal dependencies.

@@ -192,5 +192,8 @@ features = ["std"]
 [dev-dependencies.bt-hci]
 version = "0.10"
 
+[dev-dependencies.embedded-io]
+version = "=0.7.1"
+
 [patch.crates-io]
 bt-hci = { path = "../bt-hci" }
