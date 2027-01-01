@@ -2,9 +2,27 @@
 //!
 //! AD structures use length, type, then payload as specified by the
 //! [Bluetooth Core Supplement, Part A](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/CSS_v14/out/en/core-supplementary-features/data-types-specification.html).
-use core::fmt::{self, Debug, Formatter, Write as _};
+use core::fmt::{self, Debug, Formatter};
 
 use heapless::String;
+
+/// Appends two uppercase digits for `byte` to `text`, preserving leading zeros.
+///
+/// # Errors
+/// Occupying the final free byte can leave a single digit. Callers discard a
+/// partial pair on capacity failure and never publish an incomplete address.
+pub(super) fn push_hex<const N: usize>(
+    text: &mut String<N>,
+    byte: u8,
+) -> Result<(), ()> {
+    /// ASCII digits indexed by a single four-bit nibble.
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    for digit in [byte >> 4_u32, byte & 15] {
+        text.push(char::from(*DIGITS.get(usize::from(digit)).ok_or(())?))
+            .map_err(|_full| ())?;
+    }
+    Ok(())
+}
 
 /// Address plus address type; equal octets with different types are different peers.
 ///
@@ -60,7 +78,7 @@ impl Peer {
             if index != 0 && text.push(':').is_err() {
                 return String::new();
             }
-            if write!(text.as_mut_view(), "{byte:02X}").is_err() {
+            if push_hex(&mut text, *byte).is_err() {
                 return String::new();
             }
         }

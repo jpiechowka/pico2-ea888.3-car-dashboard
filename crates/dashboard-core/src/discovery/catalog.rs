@@ -413,10 +413,9 @@ impl Catalog {
         {
             // AD names contain at most 29 bytes. Preserve Payload::new's zeroed tail
             // while copying the borrowed selected field directly into retained storage.
-            cached.data.bytes.fill(0);
-            for (target, &byte) in cached.data.bytes.iter_mut().zip(name.bytes) {
-                *target = byte;
-            }
+            let (prefix, tail) = cached.data.bytes.split_at_mut(name.bytes.len());
+            prefix.copy_from_slice(name.bytes);
+            tail.fill(0);
             cached.data.len = length;
         }
         if report.kind == ReportKind::ScanResponse {
@@ -450,6 +449,41 @@ impl fmt::Debug for Catalog {
 /// Peer and time checks on names learned from explicit inspection.
 mod tests {
     use super::*;
+
+    /// Replacing a long cached name must clear every tail byte even when the new
+    /// name contains embedded zeros or the packet ends with a malformed field.
+    ///
+    /// # Panics
+    /// Fails for a missing observation, stale prefix, lost raw bytes or nonzero padding.
+    #[test]
+    fn shorter_names_zero_the_entire_cached_suffix() {
+        let peer = Peer {
+            address: [7; 6],
+            random: false,
+        };
+        let mut catalog = Catalog::new();
+        let mut packet = [0xFF; 31];
+        packet[1] = 9;
+        for length in (1_u8..=29).rev() {
+            packet[0] = length.strict_add(1);
+            let end = usize::from(length).strict_add(2);
+            packet[2] = 0;
+            catalog.observe(Advertisement::new(peer, ReportKind::Connectable, -20, &packet, 1));
+            let expected = Payload::<64>::new(packet.split_at(end).0.split_at(2).1);
+            assert_eq!(
+                catalog
+                    .devices()
+                    .first()
+                    .and_then(|entry| entry.cached_name)
+                    .map(|name| name.data),
+                Some(expected)
+            );
+            assert_eq!(
+                catalog.devices().first().map(|entry| entry.advertisement),
+                Some(Payload::new(&packet))
+            );
+        }
+    }
 
     /// GAP reads for an older packet or another address type cannot overwrite the selected name.
     ///

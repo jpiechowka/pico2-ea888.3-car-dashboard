@@ -46,29 +46,31 @@ fn timings(
         Step::Decode => "decode SDU",
         Step::Closed => "CLOSE confirmed",
     };
-    emit.formatted(format_args!("Stage: {stage} / last cmd {} ms", Offset(trace.last_ms)));
+    emit_row!(emit, "Stage: {stage} / last cmd {} ms", Offset(trace.last_ms));
     emit.text("OPEN ms from permit / -- = unavailable");
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Credit ready {} / local send {}",
         Offset(trace.ready_ms),
         Offset(trace.sent_ms)
-    ));
+    );
     if let Some(opened) = trace.opened_ms {
-        emit.formatted(format_args!(
-            "First SDU {} / handle at {opened}",
-            Offset(trace.first_ms)
-        ));
+        emit_row!(emit, "First SDU {} / handle at {opened}", Offset(trace.first_ms));
     } else {
-        emit.formatted(format_args!(
+        emit_row!(
+            emit,
             "First SDU {} / stopped at {}",
             Offset(trace.first_ms),
             Offset(trace.stopped_ms)
-        ));
+        );
     }
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "OPEN SDUs {} / prepared {} / pool retries {}",
-        trace.packets, trace.prepared, trace.retries
-    ));
+        trace.packets,
+        trace.prepared,
+        trace.retries
+    );
 }
 
 /// Writes the exchange status from `metadata` to `emit`, preserving legacy fault codes.
@@ -86,7 +88,7 @@ fn status(
             Error::Cancelled => emit.text("Failure: Cancelled"),
             Error::Transport => emit.text("Failure: Transport"),
             Error::Frame => emit.text("Failure: Frame"),
-            Error::Remote(code) => emit.formatted(format_args!("Failure: Remote({code})")),
+            Error::Remote(code) => emit_row!(emit, "Failure: Remote({code})"),
             Error::Diagnostic => emit.text("Failure: Diagnostic"),
             Error::PendingLimit => emit.text("Failure: PendingLimit"),
         }
@@ -101,17 +103,19 @@ fn status(
 
 /// Appends the same first page for live and saved `metadata` to `emit`. The observed
 /// DID `counts` exclude adapter setup, CTS and unattempted manifest entries.
+///
+/// Only compute them while their row is visible, since saved counts walk all records.
 pub(super) fn summary(
     metadata: &Summary,
-    counts: Counts,
+    counts: impl FnOnce() -> Counts,
     emit: &mut EvidenceLines<'_>,
 ) {
     emit.text("ECU READ COLLECTION / raw evidence");
     status(metadata, emit);
     if let Some(last) = metadata.last_submission {
         match last.command {
-            Command::Read(id) => emit.formatted(format_args!("Last command: UDS22 {:04X}", id.did())),
-            Command::FlowControl(id) => emit.formatted(format_args!("Last command: CTS for {:04X}", id.did())),
+            Command::Read(id) => emit_row!(emit, "Last command: UDS22 {:04X}", id.did()),
+            Command::FlowControl(id) => emit_row!(emit, "Last command: CTS for {:04X}", id.did()),
             Command::Voltage => emit.text("Last command: Voltage"),
             Command::Open => emit.text("Last command: Open"),
             Command::Arbitration => emit.text("Last command: Arbitration"),
@@ -120,15 +124,18 @@ pub(super) fn summary(
     } else {
         emit.text("Last command: unavailable");
     }
-    emit.formatted(format_args!(
-        "DIDs attempted {}/{} / replies {} / positive {}",
-        counts.attempted,
-        ReadId::ALL.len(),
-        counts.replies,
-        counts.positive
-    ));
+    if emit.advance() {
+        let observed = counts();
+        emit.formatted(format_args!(
+            "DIDs attempted {}/{} / replies {} / positive {}",
+            observed.attempted,
+            ReadId::ALL.len(),
+            observed.replies,
+            observed.positive
+        ));
+    }
     if let Some(mv) = metadata.adapter_mv {
-        emit.formatted(format_args!("Adapter supply: {mv} mV / not ECU voltage"));
+        emit_row!(emit, "Adapter supply: {mv} mV / not ECU voltage");
     } else {
         emit.text("Adapter supply: unavailable");
     }
@@ -141,7 +148,7 @@ pub(super) fn summary(
         }
     }
     if let Some(handle) = metadata.handle {
-        emit.formatted(format_args!("OPEN handle observed: 0x{handle:02X}"));
+        emit_row!(emit, "OPEN handle observed: 0x{handle:02X}");
     } else {
         emit.text("No OPEN handle recorded");
     }
@@ -159,11 +166,11 @@ pub(super) fn summary(
         CleanupOutcome::Failed => "Failed",
         CleanupOutcome::TimedOut => "TimedOut",
     };
-    emit.formatted(format_args!("Closed: {} / cleanup: {cleanup}", metadata.completed));
-    emit.formatted(format_args!("Started at: {} ms", metadata.started_at_ms));
-    emit.formatted(format_args!("Updated at: {} ms", metadata.updated_at_ms));
+    emit_row!(emit, "Closed: {} / cleanup: {cleanup}", metadata.completed);
+    emit_row!(emit, "Started at: {} ms", metadata.started_at_ms);
+    emit_row!(emit, "Updated at: {} ms", metadata.updated_at_ms);
     if let Some(at) = metadata.ended_at_ms {
-        emit.formatted(format_args!("Ended at: {at} ms"));
+        emit_row!(emit, "Ended at: {at} ms");
     }
     emit.text("Engine 7E0 -> 7E8 / 500000 bit/s / raw CAN");
     emit.text("Plan: 28 fixed UDS22 reads / no writes or unlock");
@@ -177,37 +184,39 @@ pub(super) fn row(
     record: RowRef<'_>,
     emit: &mut EvidenceLines<'_>,
 ) {
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "ECU READ {:02}/28 / 22 {:04X}",
         record.id().index().saturating_add(1),
         record.id().did()
-    ));
+    );
     emit.text(record.id().label());
     if let Some(at) = record.attempted_at_ms() {
-        emit.formatted(format_args!("Attempt: {at} ms"));
+        emit_row!(emit, "Attempt: {at} ms");
     } else {
         emit.text("Not attempted");
     }
     match record.submitted_at_ms() {
-        Some(at) => emit.formatted(format_args!("Local completion: {at} ms")),
+        Some(at) => emit_row!(emit, "Local completion: {at} ms"),
         None if record.attempted_at_ms().is_some() => emit.text("Submission unknown / may have sent bytes"),
         None => {}
     }
     match record.status() {
         Some(ReadStatus::Positive) => emit.text("Positive reply / ECU schema unqualified"),
-        Some(ReadStatus::Negative(nrc)) => emit.formatted(format_args!("Negative reply: NRC 0x{nrc:02X}")),
+        Some(ReadStatus::Negative(nrc)) => emit_row!(emit, "Negative reply: NRC 0x{nrc:02X}"),
         Some(ReadStatus::SessionNotDefault) => emit.text("Default session not established; stopped"),
         None => emit.text("Complete reply unavailable"),
     }
     if let Some(at) = record.completed_at_ms() {
-        emit.formatted(format_args!("Reply: {at} ms"));
+        emit_row!(emit, "Reply: {at} ms");
     }
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Pending: {} / raw {}/{} bytes",
         record.pending(),
         record.raw().len(),
         record.declared_len()
-    ));
+    );
     if record.raw().len() != usize::from(record.declared_len()) {
         emit.text("Incomplete retained prefix");
     }
@@ -225,11 +234,7 @@ pub(super) fn terminal(
         EvidenceKind::Envelope => "Last raw prefix: Envelope",
         EvidenceKind::DiagnosticPayload => "Last raw prefix: DiagnosticPayload",
     });
-    emit.formatted(format_args!(
-        "Retained {}/{} bytes",
-        record.raw.len(),
-        record.declared_len
-    ));
+    emit_row!(emit, "Retained {}/{} bytes", record.raw.len(), record.declared_len);
     emit.text("Latest prefix only / not a full wire transcript");
     hex(record.raw, emit);
 }
@@ -251,7 +256,7 @@ mod tests {
         let mut output = Vec::new();
         summary(
             value,
-            Counts::default(),
+            Counts::default,
             &mut EvidenceLines::new(Some(&mut |row| output.push(Message::from(row)))),
         );
         output
@@ -398,7 +403,7 @@ mod tests {
                 value.completed = completed;
                 value.cleanup = cleanup;
                 let mut count = EvidenceLines::new(None);
-                summary(&value, Counts::default(), &mut count);
+                summary(&value, Counts::default, &mut count);
                 let output = rows(&value);
                 check_eq!(count.count, output.len());
                 check!(output.contains(&format!("Closed: {completed} / cleanup: {cleanup:?}")));

@@ -269,6 +269,43 @@ mod tests {
         Ok(())
     }
 
+    /// Header and full decoding must reject each corrupted envelope identically.
+    /// Prefix admission cannot promote an unchecked body into a trusted capture.
+    ///
+    /// # Errors
+    /// Returns an unexpected error class, accepted corrupt data or invalid fixture.
+    #[test]
+    fn prefix_and_full_decode_preserve_error_order_and_independent_body_validation() -> Result<(), String> {
+        let mut bytes = [0; 8192];
+        let length = encode(&probe()?, build(), 60, &mut bytes).checked()?;
+        let payload = bytes.get_mut(..length).checked()?;
+        for end in 0..HEADER_BYTES {
+            check_eq!(
+                check_header(payload.get(..end).checked()?, length),
+                Err(CaptureError::Truncated)
+            );
+        }
+        check_eq!(check_header(payload.get(..HEADER_BYTES).checked()?, length), Ok(()));
+        check_eq!(check_header(&[], usize::MAX), Err(CaptureError::TooLarge));
+        for index in 0..HEADER_BYTES {
+            for bit in [1_u8, 2, 4, 8, 16, 32, 64, 128] {
+                *payload.get_mut(index).checked()? ^= bit;
+                let expected = check_header(payload, length).err().checked()?;
+                check_eq!(decode(payload).err(), Some(expected), "header byte {index}, mask {bit}");
+                *payload.get_mut(index).checked()? ^= bit;
+            }
+        }
+        *payload.last_mut().checked()? ^= 0x80;
+        check_eq!(check_header(payload, length), Ok(()));
+        check_eq!(decode(payload).err(), Some(CaptureError::Integrity));
+        *payload.get_mut(8).checked()? = 255;
+        *payload.get_mut(10).checked()? ^= 0x80;
+        check_eq!(decode(payload).err(), Some(CaptureError::Version));
+        *payload.first_mut().checked()? ^= 1;
+        check_eq!(decode(payload).err(), Some(CaptureError::Magic));
+        Ok(())
+    }
+
     /// Reads the little-endian metadata length from `bytes` and returns the first record offset.
     ///
     /// # Errors

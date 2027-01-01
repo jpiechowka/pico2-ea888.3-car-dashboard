@@ -955,6 +955,28 @@ impl Probe {
         self.state.screen = Screen::CollectionConfirm;
     }
 
+    /// Bounds the live detail cursor in `self` after one input edge. Page zero
+    /// always exists, so it needs no evidence walk. Saved pages wrap separately.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Probe, page_count};
+    /// let mut model = Probe::new();
+    /// model.state_mut().page = usize::MAX;
+    /// model.clamp_live_page();
+    /// assert!(
+    ///     model.state().page < page_count(&model),
+    ///     "cursor is in range"
+    /// );
+    /// ```
+    #[inline]
+    pub fn clamp_live_page(&mut self) {
+        if self.state.page != 0 {
+            self.state.page = self.state.page.min(super::page_count(self).saturating_sub(1));
+        }
+    }
+
     /// Moves the selected device or details page by signed encoder `delta`.
     /// Clamps at the last available row or page 4095 without changing radio intent.
     ///

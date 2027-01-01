@@ -256,6 +256,56 @@ mod tests {
         check_eq!(levels(&status, &model), [true, true, false]);
         Ok(())
     }
+    /// Invalid suffixes latch once, including rejected old reports. Stale generations,
+    /// paused scans and reports for a different address type cannot cross recovery.
+    ///
+    /// # Errors
+    /// Returns an incorrect queue order, fault priority, recovered state or packet name.
+    #[test]
+    fn scan_delivery_preserves_recovery_and_malformed_prefixes() -> Result<(), String> {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use embassy_sync::channel::Channel;
+        let queue: Channel<CriticalSectionRawMutex, Event, 5> = Channel::new();
+        let status = Status::new();
+        let mut model = Probe::new();
+        let peer = Peer {
+            address: [7; 6],
+            random: true,
+        };
+        let mixed = [1, 9, 2, 8, b'S', 2, 9, b'C', 2, 9, b'D', 8, 1];
+        let send = |revision, kind, at_ms, data: &[u8]| {
+            queue.try_send(Event::Report {
+                revision,
+                report: Advertisement::new(peer, kind, -40, data, at_ms),
+            })
+        };
+        send(0, ReportKind::Connectable, 1, &[10]).checked()?;
+        send(1, ReportKind::Connectable, 2, &mixed).checked()?;
+        send(1, ReportKind::ScanResponse, 3, &[2, 8, b'R']).checked()?;
+        send(1, ReportKind::Connectable, 4, &[0, 0xFF]).checked()?;
+        send(1, ReportKind::Connectable, 1, &[2, 9, b'O']).checked()?;
+        status.drain::<false, false, _>(&mut model, &queue);
+        let device = model.selected_device().checked()?;
+        check_eq!(device.name(), "C");
+        check_eq!(device.reports, 3);
+        check_eq!(device.advertisement.as_slice(), &[0, 0xFF]);
+        check_eq!(status.fault_latch().first(), Some(Fault::Advertisement));
+        let active = status.input(&mut model, Input::Recover, 10).checked()?.revision;
+        send(1, ReportKind::Connectable, 11, &mixed).checked()?;
+        send(active, ReportKind::ScanResponse, 12, &[0, 0xFF]).checked()?;
+        status.drain::<false, false, _>(&mut model, &queue);
+        check!(model.selected_device().is_none());
+        check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+        let paused = status.input(&mut model, Input::Back, 13).checked()?.revision;
+        send(active, ReportKind::Connectable, 14, &mixed).checked()?;
+        send(paused, ReportKind::Connectable, 15, &mixed).checked()?;
+        status.drain::<false, false, _>(&mut model, &queue);
+        check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+        check!(model.selected_device().is_none());
+        check!(queue.is_empty());
+        Ok(())
+    }
+
     /// Return success when stale updates have no effects, and only the declared image and
     /// active live action can accept identity or collection events from the reliable queue.
     ///

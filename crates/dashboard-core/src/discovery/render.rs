@@ -1,5 +1,6 @@
 //! Fixed landscape photographic UI. Pagination walks bounded records without allocating a document.
 use core::fmt::{Arguments, Error as FormatError, Write as _};
+use core::ops::Range;
 use core::time::Duration;
 
 use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_7X13, FONT_9X15};
@@ -44,12 +45,20 @@ use crate::ble::termination;
 use crate::diagnostic_values;
 use crate::discovery::collection::counts::Counts;
 use crate::health::restarts::BootEvidence;
+
+/// Count a row first so even expressions inside `format_args!` (e.g. addresses)
+/// run only for a visible row. Keep the actual formatter out of the expansion.
+macro_rules! emit_row {
+    ($emit:ident, $($args:tt)+) => {
+        if $emit.advance() {
+            $emit.formatted(format_args!($($args)+));
+        }
+    };
+}
 /// Shared raw ECU collection rows; rendering never creates command authority.
 mod collection_view;
 /// Shared live/saved adapter identity evidence rows with bounded text and raw bytes.
 mod identity_view;
-/// Upper-case hexadecimal alphabet used for wire bytes and UUIDs.
-const HEX: &[u8; 16] = b"0123456789ABCDEF";
 /// Full-screen dark background, in native RGB565 component ranges.
 const BG: Rgb565 = Rgb565::new(2, 3, 4);
 /// Highlighted selection/footer background.
@@ -475,6 +484,8 @@ struct EvidenceLines<'lane> {
     output: Option<&'lane mut dyn FnMut(&str)>,
     /// Rows visited; bounded protocol inventories keep arithmetic below usize limits.
     count: usize,
+    /// Half-open ordinal range accepted by the consumer after advancing the count.
+    visible: Range<usize>,
     /// Reused 50-byte ASCII row buffer, borrowed only during each callback.
     scratch: String<50>,
 }
@@ -485,8 +496,29 @@ impl<'lane> EvidenceLines<'lane> {
         Self {
             output,
             count: 0,
+            visible: 0..usize::MAX,
             scratch: String::new(),
         }
+    }
+
+    /// Returns a traversal for zero-based `page`. Calls `output` only for that
+    /// page's rows, even when the requested start or end saturates.
+    fn page(
+        page: usize,
+        output: &'lane mut dyn FnMut(&str),
+    ) -> Self {
+        let start = page.saturating_mul(LINES);
+        Self {
+            visible: start..start.saturating_add(LINES),
+            ..Self::new(Some(output))
+        }
+    }
+
+    /// Counts one row unconditionally. Returns whether its value is needed.
+    fn advance(&mut self) -> bool {
+        let ordinal = self.count;
+        self.count = self.count.saturating_add(1);
+        self.output.is_some() && self.visible.contains(&ordinal)
     }
 
     /// Counts one row and sends `value` unchanged to the sink when present.
@@ -495,8 +527,9 @@ impl<'lane> EvidenceLines<'lane> {
         &mut self,
         value: &str,
     ) {
-        self.count = self.count.saturating_add(1);
-        if let Some(output) = self.output.as_mut() {
+        if self.advance()
+            && let Some(output) = self.output.as_mut()
+        {
             output(value);
         }
     }
@@ -510,8 +543,9 @@ impl<'lane> EvidenceLines<'lane> {
         &mut self,
         bytes: &[u8],
     ) {
-        self.count = self.count.saturating_add(1);
-        if let Some(output) = self.output.as_mut() {
+        if self.advance()
+            && let Some(output) = self.output.as_mut()
+        {
             self.scratch.clear();
             for &byte in bytes.iter().take(self.scratch.capacity()) {
                 if self
@@ -530,7 +564,7 @@ impl<'lane> EvidenceLines<'lane> {
         }
     }
 
-    /// Counts one row; formats `args` only with an active sink, retaining any
+    /// Formats `args` after the caller has counted a visible row, retaining any
     /// successfully written UTF-8 prefix on formatting/capacity failure.
     /// The borrowed view retains the scratch capacity and shares writer code.
     #[inline(never)]
@@ -538,7 +572,6 @@ impl<'lane> EvidenceLines<'lane> {
         &mut self,
         args: Arguments<'_>,
     ) {
-        self.count = self.count.saturating_add(1);
         if let Some(output) = self.output.as_mut() {
             output(line_into(&mut self.scratch, args));
         }
@@ -551,8 +584,9 @@ impl<'lane> EvidenceLines<'lane> {
         &mut self,
         properties: u8,
     ) {
-        self.count = self.count.saturating_add(1);
-        if let Some(output) = self.output.as_mut() {
+        if self.advance()
+            && let Some(output) = self.output.as_mut()
+        {
             self.scratch.clear();
             for (bit, label) in [
                 (1, "Bcast"),
@@ -599,8 +633,9 @@ impl<'lane> EvidenceLines<'lane> {
         bytes: &[u8],
         uuid_order: bool,
     ) {
-        self.count = self.count.saturating_add(1);
-        if let Some(output) = self.output.as_mut() {
+        if self.advance()
+            && let Some(output) = self.output.as_mut()
+        {
             self.scratch.clear();
 
             let mut remaining = bytes.iter();
@@ -613,15 +648,9 @@ impl<'lane> EvidenceLines<'lane> {
                     output("! Hex row exceeds capacity");
                     return;
                 }
-                for digit in [byte >> 4_u32, byte & 15] {
-                    let Some(&ascii) = HEX.get(usize::from(digit)) else {
-                        output("! Invalid hex digit");
-                        return;
-                    };
-                    if self.scratch.push(char::from(ascii)).is_err() {
-                        output("! Hex row exceeds capacity");
-                        return;
-                    }
+                if super::advertisement::push_hex(&mut self.scratch, byte).is_err() {
+                    output("! Hex row exceeds capacity");
+                    return;
                 }
             }
             output(&self.scratch);
@@ -659,11 +688,12 @@ fn packet_bytes(
     truncated: bool,
     emit: &mut EvidenceLines<'_>,
 ) {
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "{title}: {} bytes{}",
         bytes.len(),
         if truncated { " [TRUNCATED]" } else { "" }
-    ));
+    );
     if bytes.is_empty() {
         emit.text("No payload received");
         return;
@@ -676,7 +706,7 @@ fn packet_bytes(
             break;
         };
         match (item.kind, item.data) {
-            (1, &[flags]) => emit.formatted(format_args!("Flags: 0x{flags:02X}")),
+            (1, &[flags]) => emit_row!(emit, "Flags: 0x{flags:02X}"),
             (8 | 9, _) => {
                 emit.text(if item.kind == 9 {
                     "Complete name:"
@@ -685,12 +715,9 @@ fn packet_bytes(
                 });
                 emit.printable(item.data);
             }
-            (0x0A, &[level]) => emit.formatted(format_args!("TX power: {} dBm", i8::from_be_bytes([level]))),
+            (0x0A, &[level]) => emit_row!(emit, "TX power: {} dBm", i8::from_be_bytes([level])),
             (0xFF, &[low, high, ..]) => {
-                emit.formatted(format_args!(
-                    "Manufacturer ID: 0x{:04X}",
-                    u16::from_le_bytes([low, high])
-                ));
+                emit_row!(emit, "Manufacturer ID: 0x{:04X}", u16::from_le_bytes([low, high]));
             }
             (2..=7, _) => {
                 let width = match item.kind {
@@ -716,11 +743,7 @@ fn packet_bytes(
                 }
             }
             _ => {
-                emit.formatted(format_args!(
-                    "AD type 0x{:02X}: {} bytes (see raw)",
-                    item.kind,
-                    item.data.len()
-                ));
+                emit_row!(emit, "AD type 0x{:02X}: {} bytes (see raw)", item.kind, item.data.len());
             }
         }
     }
@@ -737,15 +760,15 @@ fn packet_observation(
     now: u64,
     emit: &mut EvidenceLines<'_>,
 ) {
-    emit.formatted(format_args!("{title} observation:"));
+    emit_row!(emit, "{title} observation:");
     if let Some(value) = observation {
-        emit.formatted(format_args!("Type: {:?} / at {} ms", value.kind, value.at_ms));
+        emit_row!(emit, "Type: {:?} / at {} ms", value.kind, value.at_ms);
         match now.checked_sub(value.at_ms) {
-            Some(age) => emit.formatted(format_args!("Age at snapshot: {age} ms")),
+            Some(age) => emit_row!(emit, "Age at snapshot: {age} ms"),
             None => emit.text("Age unavailable: clock before observation"),
         }
         match value.rssi {
-            Some(reading) => emit.formatted(format_args!("Packet RSSI: {reading} dBm")),
+            Some(reading) => emit_row!(emit, "Packet RSSI: {reading} dBm"),
             None => emit.text("Packet RSSI: unavailable"),
         }
     } else {
@@ -767,18 +790,17 @@ fn link_details(
 ) {
     emit.text("LINK / OBSERVED PARAMETERS");
     if let Some(observed) = link {
-        emit.formatted(format_args!("Connected at: {} ms", observed.connected_at_ms));
-        emit.formatted(format_args!("Connect elapsed: {} ms", observed.connect_elapsed_ms));
-        emit.formatted(format_args!(
+        emit_row!(emit, "Connected at: {} ms", observed.connected_at_ms);
+        emit_row!(emit, "Connect elapsed: {} ms", observed.connect_elapsed_ms);
+        emit_row!(
+            emit,
             "Interval: {} us / latency {}",
-            observed.interval_us, observed.latency
-        ));
-        emit.formatted(format_args!(
-            "Supervision timeout: {} us",
-            observed.supervision_timeout_us
-        ));
+            observed.interval_us,
+            observed.latency
+        );
+        emit_row!(emit, "Supervision timeout: {} us", observed.supervision_timeout_us);
         match observed.att_mtu {
-            Some(mtu) => emit.formatted(format_args!("ATT MTU: {mtu} bytes")),
+            Some(mtu) => emit_row!(emit, "ATT MTU: {mtu} bytes"),
             None => emit.text("ATT MTU: unavailable"),
         }
     } else {
@@ -789,10 +811,7 @@ fn link_details(
         .into_iter()
         .zip(stages)
     {
-        emit.formatted(format_args!(
-            "{name}: {}",
-            if complete { "ended" } else { "partial / not run" }
-        ));
+        emit_row!(emit, "{name}: {}", if complete { "ended" } else { "partial / not run" });
     }
     emit.text(if cleanup {
         "Disconnect cleanup: acknowledged"
@@ -801,7 +820,7 @@ fn link_details(
     });
     match disconnect {
         Some(code) => {
-            emit.formatted(format_args!("Disconnect reason: 0x{code:02X}"));
+            emit_row!(emit, "Disconnect reason: 0x{code:02X}");
             emit.text(termination::reason_label(code));
         }
         None => emit.text("Disconnect reason: unavailable"),
@@ -825,7 +844,7 @@ fn record_details(
         Record::Collection(row) => collection_view::row(row, emit),
         Record::CollectionEnvelope(raw) => collection_view::terminal(raw, emit),
         Record::Service(service) => {
-            emit.formatted(format_args!("SERVICE {:04X}-{:04X}", service.start, service.end));
+            emit_row!(emit, "SERVICE {:04X}-{:04X}", service.start, service.end);
             emit.uuid(service.uuid);
             let label = uuid_label(service.uuid);
             if !label.is_empty() {
@@ -833,46 +852,52 @@ fn record_details(
             }
         }
         Record::Characteristic(characteristic) => {
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "CHAR {:04X} / service {:04X}",
-                characteristic.handle, characteristic.service_start
-            ));
+                characteristic.handle,
+                characteristic.service_start
+            );
             emit.uuid(characteristic.uuid);
             let label = uuid_label(characteristic.uuid);
             if !label.is_empty() {
                 emit.text(label);
             }
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "Decl {:04X} / properties 0x{:02X}",
-                characteristic.declaration, characteristic.properties
-            ));
+                characteristic.declaration,
+                characteristic.properties
+            );
             emit.properties(characteristic.properties);
         }
         Record::Descriptor(descriptor) => {
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "DESCRIPTOR {:04X} / characteristic {:04X}",
-                descriptor.handle, descriptor.characteristic_handle
-            ));
-            emit.formatted(format_args!("Service {:04X} / UUID:", descriptor.service_start));
+                descriptor.handle,
+                descriptor.characteristic_handle
+            );
+            emit_row!(emit, "Service {:04X} / UUID:", descriptor.service_start);
             emit.uuid(descriptor.uuid);
             if descriptor.uuid.short() == Some(0x2902) {
                 emit.text("Client configuration / not written");
             }
         }
         Record::Value(reading) => {
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "STANDARD READ / {} ({:04X})",
                 info_label(reading.uuid).unwrap_or("Value"),
                 reading.uuid
-            ));
-            emit.formatted(format_args!(
+            );
+            emit_row!(
+                emit,
                 "Read service {:04X} / handle {:04X}",
-                reading.service_start, reading.handle
-            ));
-            emit.formatted(format_args!(
-                "Outcome: {:?} / {} ms",
-                reading.result, reading.elapsed_ms
-            ));
+                reading.service_start,
+                reading.handle
+            );
+            emit_row!(emit, "Outcome: {:?} / {} ms", reading.result, reading.elapsed_ms);
             if let Some(error) = reading.failure {
                 reason_line("Read error", error, emit);
             }
@@ -900,9 +925,9 @@ fn reason_line(
     emit: &mut EvidenceLines<'_>,
 ) {
     if let Some(code) = reason.code() {
-        emit.formatted(format_args!("{title}: {} 0x{code:02X}", reason.label()));
+        emit_row!(emit, "{title}: {} 0x{code:02X}", reason.label());
     } else {
-        emit.formatted(format_args!("{title}: {}", reason.label()));
+        emit_row!(emit, "{title}: {}", reason.label());
     }
 }
 /// Emits shared fields of borrowed `failure` in wire-evidence order through `emit`.
@@ -914,13 +939,13 @@ fn failure_details(
 ) {
     reason_line("Reason", failure.reason, emit);
     if let Some(elapsed) = failure.elapsed_ms {
-        emit.formatted(format_args!("Stage elapsed: {elapsed} ms"));
+        emit_row!(emit, "Stage elapsed: {elapsed} ms");
     }
     if let Some((start, end)) = failure.range {
-        emit.formatted(format_args!("Query range {start:04X}-{end:04X}"));
+        emit_row!(emit, "Query range {start:04X}-{end:04X}");
     }
     if let Some((decl, value)) = failure.last_accepted {
-        emit.formatted(format_args!("Last accepted decl {decl:04X} / value {value:04X}"));
+        emit_row!(emit, "Last accepted decl {decl:04X} / value {value:04X}");
     }
     rejected_details(failure.rejected.as_ref(), emit);
 }
@@ -933,22 +958,23 @@ fn scan_details(
     now: Option<u64>,
     emit: &mut EvidenceLines<'_>,
 ) {
-    emit.formatted(format_args!("Bad batches {} / size {}", scan.total, scan.invalid_size));
-    emit.formatted(format_args!("Invalid value {}", scan.invalid_value));
+    emit_row!(emit, "Bad batches {} / size {}", scan.total, scan.invalid_size);
+    emit_row!(emit, "Invalid value {}", scan.invalid_value);
     if let Some(last) = scan.last.as_ref() {
         match now {
             Some(snapshot) => {
                 if let Some(age_ms) = snapshot.checked_sub(last.at_ms) {
-                    emit.formatted(format_args!(
+                    emit_row!(
+                        emit,
                         "Last {:?} / {}s ago",
                         last.kind,
                         Duration::from_millis(age_ms).as_secs()
-                    ));
+                    );
                 } else {
-                    emit.formatted(format_args!("Last {:?} / age unavailable", last.kind));
+                    emit_row!(emit, "Last {:?} / age unavailable", last.kind);
                 }
             }
-            None => emit.formatted(format_args!("Last {:?} / at {} ms", last.kind, last.at_ms)),
+            None => emit_row!(emit, "Last {:?} / at {} ms", last.kind, last.at_ms),
         }
         let invalid_count = !(1..=25).contains(&last.total_reports)
             && last.index == 0
@@ -960,22 +986,20 @@ fn scan_details(
             && last.declared_data_len.is_none()
             && last.remaining_bytes != 0;
         if invalid_count || trailing {
-            emit.formatted(format_args!("Scan revision {}", last.revision));
+            emit_row!(emit, "Scan revision {}", last.revision);
             if invalid_count {
-                emit.formatted(format_args!("Invalid batch report count: {}", last.total_reports));
+                emit_row!(emit, "Invalid batch report count: {}", last.total_reports);
             } else {
-                emit.formatted(format_args!(
-                    "Trailing bytes after {} declared reports",
-                    last.total_reports
-                ));
+                emit_row!(emit, "Trailing bytes after {} declared reports", last.total_reports);
             }
         } else {
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "Scan revision {} / entry {}/{}",
                 last.revision,
                 u16::from(last.index) + 1,
                 last.total_reports
-            ));
+            );
         }
         if now.is_some() {
             emit.text(if invalid_count || trailing {
@@ -984,12 +1008,14 @@ fn scan_details(
                 "Parsing stops at the first bad entry in a batch"
             });
         }
-        emit.formatted(format_args!(
+        emit_row!(
+            emit,
             "Report bytes {} / remaining {}",
-            last.report_bytes, last.remaining_bytes
-        ));
+            last.report_bytes,
+            last.remaining_bytes
+        );
         match last.declared_data_len {
-            Some(length) => emit.formatted(format_args!("Declared data length: {length}")),
+            Some(length) => emit_row!(emit, "Declared data length: {length}"),
             None if invalid_count || trailing => emit.text("Data length: not a record failure"),
             None => emit.text("Declared data length: missing header byte"),
         }
@@ -1012,18 +1038,20 @@ fn peer_details(
     };
     emit.text("PEER / ADVERTISEMENT EVIDENCE");
     name_details(names::device_name(device), emit);
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "{} / {}",
         device.peer.to_string().as_str(),
         device.peer.kind_label()
-    ));
-    emit.formatted(format_args!(
+    );
+    emit_row!(
+        emit,
         "Seen {}s ago / {} reports",
         Duration::from_millis(device.age_ms(now)).as_secs(),
         device.reports
-    ));
+    );
     match device.rssi {
-        Some(rssi) => emit.formatted(format_args!("RSSI: {rssi} dBm (not distance)")),
+        Some(rssi) => emit_row!(emit, "RSSI: {rssi} dBm (not distance)"),
         None => emit.text("RSSI unavailable"),
     }
     packet_observation("Advertisement", device.advertisement_meta, now, emit);
@@ -1054,20 +1082,24 @@ fn peer_details(
             }
         },
     );
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Omitted {} / rejected records {}",
-        inspection.omitted, inspection.malformed
-    ));
-    emit.formatted(format_args!(
+        inspection.omitted,
+        inspection.malformed
+    );
+    emit_row!(
+        emit,
         "{} primary services / {} characteristics",
         inspection.services.len(),
         inspection.characteristics.len()
-    ));
-    emit.formatted(format_args!(
+    );
+    emit_row!(
+        emit,
         "{} descriptors / {} standard reads",
         inspection.descriptors.len(),
         inspection.values.len()
-    ));
+    );
     link_details(
         inspection.link,
         inspection.stages,
@@ -1112,7 +1144,7 @@ fn details(
     if gatt_requested(probe)
         && let Some(collection) = probe.state().inspection.collection.as_ref()
     {
-        collection_view::summary(collection.summary(), Counts::from(collection), emit);
+        collection_view::summary(collection.summary(), || Counts::from(collection), emit);
         for id in ReadId::ALL {
             collection_view::row(collection.row(id), emit);
         }
@@ -1131,17 +1163,17 @@ fn details(
         identity_view::details(probe.state().inspection.identity.as_ref(), emit);
     }
     if let Some(failure) = probe.state().failure.as_ref().filter(|_| gatt_requested(probe)) {
-        emit.formatted(format_args!("GATT FAILURE / {}", failure.stage.label()));
+        emit_row!(emit, "GATT FAILURE / {}", failure.stage.label());
         failure_details(failure, emit);
         if let Some(error) = probe.state().failure_context.local_error {
             if let Some(code) = error.code() {
-                emit.formatted(format_args!("Host ingress: {} 0x{code:02X}", error.label()));
+                emit_row!(emit, "Host ingress: {} 0x{code:02X}", error.label());
             } else {
-                emit.formatted(format_args!("Host ingress: {}", error.label()));
+                emit_row!(emit, "Host ingress: {}", error.label());
             }
         }
         match probe.state().failure_context.disconnect_reason {
-            Some(code) => emit.formatted(format_args!("HCI disconnect: 0x{code:02X}")),
+            Some(code) => emit_row!(emit, "HCI disconnect: 0x{code:02X}"),
             None => emit.text("HCI disconnect: unavailable"),
         }
         emit.text("Partial records retained; Y returns to scan");
@@ -1171,18 +1203,19 @@ fn name_details(
     for chunk in name.bytes.chunks(50) {
         emit.printable(chunk);
     }
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Name source: {} / {}",
         name.source.label(),
         if name.cached { "cached" } else { "packet/read" }
-    ));
+    );
     emit.text(if name.complete && !name.truncated {
         "Name: complete (untrusted device label)"
     } else {
         "Name: shortened/truncated (untrusted label)"
     });
     if let Some(at) = name.observed_at_ms {
-        emit.formatted(format_args!("Name observed at: {at} ms"));
+        emit_row!(emit, "Name observed at: {at} ms");
     }
 }
 /// Sends optional `source` reset metadata to `emit`, keeping retained stage/time
@@ -1196,15 +1229,15 @@ fn boot_details(
         emit.text("Boot evidence not recorded");
         return;
     };
-    emit.formatted(format_args!("Reset: {} / raw 0x{:08X}", boot.label(), boot.raw_reason));
+    emit_row!(emit, "Reset: {} / raw 0x{:08X}", boot.label(), boot.raw_reason);
     if let Some(kind) = boot.boot_type {
-        emit.formatted(format_args!("ROM boot type: 0x{kind:02X}"));
+        emit_row!(emit, "ROM boot type: 0x{kind:02X}");
     } else {
         emit.text("ROM boot type: unavailable");
     }
     if let Some(previous) = boot.previous {
-        emit.formatted(format_args!("Previous stage: {}", previous.stage.label()));
-        emit.formatted(format_args!("Previous boot observation: {} ms", previous.elapsed_ms));
+        emit_row!(emit, "Previous stage: {}", previous.stage.label());
+        emit_row!(emit, "Previous boot observation: {} ms", previous.elapsed_ms);
         emit.text("Last observation; not proven reset cause");
         emit.text("Previous image unknown; time may saturate");
     } else {
@@ -1223,13 +1256,13 @@ fn fault_details(
         emit.text("Not recorded by this legacy capture");
         return;
     };
-    emit.formatted(format_args!("Latched mask: 0x{:03X}", latch.bits()));
+    emit_row!(emit, "Latched mask: 0x{:03X}", latch.bits());
     if let Some(first) = latch.first() {
-        emit.formatted(format_args!("First recorded: {}", first.label()));
+        emit_row!(emit, "First recorded: {}", first.label());
         emit.text("Recording order; not a proven root cause");
         for fault in Fault::ALL {
             if latch.contains(fault) {
-                emit.formatted(format_args!("Latched: {}", fault.label()));
+                emit_row!(emit, "Latched: {}", fault.label());
             }
         }
         emit.text("Live latch clears only with Hold Y 2s");
@@ -1245,7 +1278,7 @@ fn radio_clock_details(
     emit: &mut EvidenceLines<'_>,
 ) {
     match hz {
-        Some(clock) => emit.formatted(format_args!("Radio GSPI: {clock} Hz (configured)")),
+        Some(clock) => emit_row!(emit, "Radio GSPI: {clock} Hz (configured)"),
         None => emit.text("Radio GSPI: not recorded"),
     }
 }
@@ -1260,13 +1293,14 @@ fn rejected_details(
     emit: &mut EvidenceLines<'_>,
 ) {
     if let Some(declaration) = rejected {
-        emit.formatted(format_args!(
+        emit_row!(
+            emit,
             "Rejected decl {:04X} / {} bytes",
             declaration.handle(),
             declaration.length()
-        ));
+        );
         match declaration.value_handle() {
-            Some(reading) => emit.formatted(format_args!("Rejected value field: {reading:04X} (unvalidated)")),
+            Some(reading) => emit_row!(emit, "Rejected value field: {reading:04X} (unvalidated)"),
             None => emit.text("Rejected value field: missing"),
         }
         emit.text(if usize::from(declaration.length()) > declaration.bytes().len() {
@@ -1308,29 +1342,30 @@ fn saved_details(
 ) {
     let metadata = view.metadata();
     if let Some(summary) = metadata.collection.as_ref() {
-        collection_view::summary(summary, Counts::from(view), emit);
+        collection_view::summary(summary, || Counts::from(view), emit);
     }
     emit.text("SAVED EVIDENCE / frozen boot-relative timestamps");
     name_details(names::capture_name(view), emit);
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "{} / {}",
         metadata.peer.to_string().as_str(),
         metadata.peer.kind_label()
-    ));
-    emit.formatted(format_args!("Captured at: {} ms", metadata.captured_at_ms));
-    emit.formatted(format_args!("Request revision: {}", metadata.revision));
-    emit.formatted(format_args!("Radio {:?} / {:?}", metadata.phase, metadata.error));
+    );
+    emit_row!(emit, "Captured at: {} ms", metadata.captured_at_ms);
+    emit_row!(emit, "Request revision: {}", metadata.revision);
+    emit_row!(emit, "Radio {:?} / {:?}", metadata.phase, metadata.error);
     if metadata.identity_mode == Some(true) {
         identity_view::details(metadata.identity.as_ref(), emit);
     }
     fault_details(metadata.fault_latch, emit);
     boot_details(metadata.boot, emit);
     radio_clock_details(metadata.radio_bus_hz, emit);
-    emit.formatted(format_args!("First seen: {} ms", metadata.first_seen_ms));
-    emit.formatted(format_args!("Last seen: {} ms", metadata.last_seen_ms));
-    emit.formatted(format_args!("Reports: {}", metadata.reports));
+    emit_row!(emit, "First seen: {} ms", metadata.first_seen_ms);
+    emit_row!(emit, "Last seen: {} ms", metadata.last_seen_ms);
+    emit_row!(emit, "Reports: {}", metadata.reports);
     match metadata.rssi {
-        Some(reading) => emit.formatted(format_args!("Latest RSSI: {reading} dBm (not distance)")),
+        Some(reading) => emit_row!(emit, "Latest RSSI: {reading} dBm (not distance)"),
         None => emit.text("Latest RSSI: unavailable"),
     }
     packet_observation(
@@ -1359,21 +1394,22 @@ fn saved_details(
     );
     saved_gatt(view, emit);
     emit.text("GLOBAL SCAN EVIDENCE / not peer-attributed");
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Reports dropped {} / malformed {}",
-        metadata.dropped_reports, metadata.malformed_reports
-    ));
-    emit.formatted(format_args!(
-        "Catalogue full reports {}",
-        metadata.catalog_overflow_reports
-    ));
+        metadata.dropped_reports,
+        metadata.malformed_reports
+    );
+    emit_row!(emit, "Catalogue full reports {}", metadata.catalog_overflow_reports);
     scan_details(&metadata.scan_diagnostics, None, emit);
     emit.text("CAPTURE BUILD / configured clocks, not measured");
-    emit.formatted(format_args!("Profile {:?}", metadata.build.profile));
-    emit.formatted(format_args!(
+    emit_row!(emit, "Profile {:?}", metadata.build.profile);
+    emit_row!(
+        emit,
         "CPU {} Hz / SPI {} Hz",
-        metadata.build.cpu_hz, metadata.build.spi_hz
-    ));
+        metadata.build.cpu_hz,
+        metadata.build.spi_hz
+    );
     emit.text(if metadata.build.source_identity_available {
         "Source digest (raw byte order):"
     } else {
@@ -1410,17 +1446,14 @@ fn saved_gatt(
             },
         );
         let [services, characteristics, descriptors, values] = view.counts();
-        emit.formatted(format_args!("{services} services / {characteristics} characteristics"));
-        emit.formatted(format_args!("{descriptors} descriptors / {values} standard reads"));
-        emit.formatted(format_args!(
-            "Omitted {} / rejected {}",
-            metadata.omitted, metadata.malformed
-        ));
+        emit_row!(emit, "{services} services / {characteristics} characteristics");
+        emit_row!(emit, "{descriptors} descriptors / {values} standard reads");
+        emit_row!(emit, "Omitted {} / rejected {}", metadata.omitted, metadata.malformed);
         if let Some(at) = metadata.started_at_ms {
-            emit.formatted(format_args!("Inspection start: {at} ms"));
+            emit_row!(emit, "Inspection start: {at} ms");
         }
         if let Some(at) = metadata.ended_at_ms {
-            emit.formatted(format_args!("Inspection end: {at} ms"));
+            emit_row!(emit, "Inspection end: {at} ms");
         }
         link_details(
             metadata.link,
@@ -1430,14 +1463,14 @@ fn saved_gatt(
             emit,
         );
         if let Some(failure) = metadata.failure.as_ref() {
-            emit.formatted(format_args!("FAILURE / {}", failure.stage.label()));
+            emit_row!(emit, "FAILURE / {}", failure.stage.label());
             failure_details(failure, emit);
         }
         if let Some(reason) = metadata.failure_context.local_error {
             reason_line("Host ingress", reason, emit);
         }
         if let Some(code) = metadata.failure_context.disconnect_reason {
-            emit.formatted(format_args!("HCI disconnect: 0x{code:02X}"));
+            emit_row!(emit, "HCI disconnect: 0x{code:02X}");
         }
         for record in view.records() {
             record_details(record, emit);
@@ -1525,20 +1558,15 @@ where
     D: DrawTarget<Color = Rgb565>,
     Visit: FnOnce(&mut EvidenceLines<'_>),
 {
-    let mut skip = page.saturating_mul(LINES);
     let mut positions = (88_i32..198_i32).step_by(11);
     let mut result = Ok(());
-    visit(&mut EvidenceLines::new(Some(&mut |content| {
-        if skip > 0 {
-            skip = skip.saturating_sub(1);
-            return;
-        }
+    visit(&mut EvidenceLines::page(page, &mut |content| {
         if result.is_ok()
             && let Some(top) = positions.next()
         {
             result = text(display, 10, top, content, WHITE);
         }
-    })));
+    }));
     result
 }
 /// Borrows the validated capture; never reconstructs or copies a complete Probe.
@@ -1721,15 +1749,9 @@ where
     D: DrawTarget<Color = Rgb565>,
 {
     for ((index, &slot), top) in ui.slots().iter().enumerate().zip((78_i32..).step_by(30)) {
-        rect(
-            display,
-            6,
-            top,
-            308,
-            29,
-            if usize::from(ui.selected()) == index { PANEL } else { BG },
-        )?;
+        // The full-screen capture header already erased every unfocused row.
         if usize::from(ui.selected()) == index {
+            rect(display, 6, top, 308, 29, PANEL)?;
             rect(display, 6, top, 3, 29, RED)?;
         }
         let stored = ui.identities().get(index).and_then(Option::as_ref);
@@ -1944,9 +1966,9 @@ where
             .take(4)
             .zip((76_i32..).step_by(31))
         {
-            let focus = row == selected;
-            rect(display, 6, top, 308, 30, if focus { PANEL } else { BG })?;
-            if focus {
+            // The live frame was cleared before the header and list were drawn.
+            if row == selected {
+                rect(display, 6, top, 308, 30, PANEL)?;
                 rect(display, 6, top, 3, 30, RED)?;
             }
             let name = device.name();
@@ -2180,11 +2202,12 @@ fn confirmation_lines(
     }
     emit.text("CONFIRM ECU READ COLLECTION");
     if let Some(device) = probe.selected_device() {
-        emit.formatted(format_args!(
+        emit_row!(
+            emit,
             "Peer {} / {}",
             device.peer.to_string().as_str(),
             if device.peer.random { "R" } else { "P" }
-        ));
+        );
         let name = device.name();
         emit.text(if name.is_empty() { "Name unavailable" } else { &name });
     }
@@ -2211,6 +2234,231 @@ mod tests {
     use self::alloc::string::String as Message;
     use self::alloc::vec::Vec;
     use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Ordered pixel trace for comparing page output and injecting a display failure.
+    #[derive(Default)]
+    struct Trace {
+        /// Pixels accepted before the first failed call.
+        pixels: Vec<Pixel<Rgb565>>,
+        /// Fail at or after this many accepted pixels, or accept every draw.
+        limit: Option<usize>,
+        /// Draw attempts after reaching the limit, including the first failed draw.
+        failures: usize,
+    }
+
+    impl OriginDimensions for Trace {
+        /// Returns the fixed landscape utility viewport in pixels.
+        fn size(&self) -> Size { Size::new(320, 240) }
+    }
+
+    impl DrawTarget for Trace {
+        /// The real panel's colour format.
+        type Color = Rgb565;
+        /// Identifies an injected target failure.
+        type Error = &'static str;
+
+        /// Accepts `pixels` in order until the configured limit.
+        ///
+        /// # Errors
+        /// Fails on the first excess pixel, retaining earlier output.
+        fn draw_iter<I>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            for pixel in pixels {
+                if self.limit.is_some_and(|limit| self.pixels.len() >= limit) {
+                    self.failures = self.failures.saturating_add(1);
+                    return Err("display");
+                }
+                self.pixels.push(pixel);
+            }
+            Ok(())
+        }
+    }
+
+    /// Compares the exact foreground pixels from each bounded `visit` page with the
+    /// independently sliced, unpaginated strings, including an out-of-range page.
+    ///
+    /// # Errors
+    /// Returns a count, layout, glyph, clipping or draw failure.
+    fn check_pages(visit: impl Fn(&mut EvidenceLines<'_>)) -> Result<(), Message> {
+        let mut rows = Vec::<Message>::new();
+        visit(&mut EvidenceLines::new(Some(&mut |row| rows.push(row.into()))));
+        let mut counted = EvidenceLines::new(None);
+        visit(&mut counted);
+        check_eq!(counted.count, rows.len());
+        for (page, group) in rows.chunks(LINES).enumerate() {
+            let mut reference = Trace::default();
+            for (row, top) in group.iter().zip((88_i32..198_i32).step_by(11)) {
+                text(&mut reference, 10, top, row, WHITE).checked()?;
+            }
+            let mut display = Trace::default();
+            page_rows(&mut display, page, &visit).checked()?;
+            check_eq!(display.pixels, reference.pixels, "page {page}");
+        }
+        let mut beyond = Trace::default();
+        page_rows(&mut beyond, usize::MAX, visit).checked()?;
+        check!(beyond.pixels.is_empty());
+        Ok(())
+    }
+
+    /// Empty evidence, malformed fields, all property masks and a partial last
+    /// page must keep row order. Display failure stops the first affected page.
+    ///
+    /// # Errors
+    /// Returns a pixel mismatch or swallowed/repeated display failure.
+    #[test]
+    fn every_evidence_page_matches_the_complete_stream() -> Result<(), Message> {
+        let mut state = probe();
+        let selected = state.selected_device().checked()?.peer;
+        state.state_mut().catalog.observe(Advertisement::new(
+            selected,
+            ReportKind::ScanResponse,
+            -128,
+            &[5, 9, 0xFF, 0, b'A', b'z', 4, 3, 0x0A, 0x18, 1, 12, 9],
+            1,
+        ));
+        check_pages(|emit| details(&state, 0, emit))?;
+        check_pages(|emit| details(&Probe::new(), u64::MAX, emit))?;
+        check_pages(|emit| {
+            for mask in 0..=u8::MAX {
+                emit.properties(mask);
+            }
+            emit.printable(&[]);
+            emit.printable(&[0xFF; 63]);
+            hex(&[0xAA; 49], emit);
+        })?;
+        let mut failed = Trace {
+            limit: Some(5),
+            ..Trace::default()
+        };
+        check_eq!(
+            page_rows(&mut failed, 1, |emit| details(&state, 2, emit)),
+            Err("display")
+        );
+        check_eq!(failed.failures, 1);
+        check_eq!(failed.pixels.len(), 5);
+        Ok(())
+    }
+
+    /// Checks the background, focused stripe and panel after a full screen redraw.
+    ///
+    /// # Errors
+    /// Returns a stale focus or incomplete-clear mismatch for `trace` at each
+    /// visible row from `first_y`, using `height` pixels and zero-based `focus`.
+    fn check_focus(
+        trace: &Trace,
+        first_y: i32,
+        height: i32,
+        focus: usize,
+    ) -> Result<(), Message> {
+        check_eq!(trace.pixels.iter().filter(|pixel| pixel.1 == BG).count(), 76_800);
+        check!(trace.pixels.iter().take(76_800).all(|pixel| pixel.1 == BG));
+        for (row, top) in (0_usize..4).zip((first_y..).step_by(usize::try_from(height.saturating_add(1)).checked()?)) {
+            for (left, color) in [(6_i32, RED), (9_i32, PANEL), (313_i32, PANEL)] {
+                let point = Point::new(left, top.saturating_add(height.saturating_sub(1)));
+                let actual = trace.pixels.iter().rev().find(|pixel| pixel.0 == point).checked()?;
+                check_eq!(actual.1, if row == focus { color } else { BG });
+            }
+        }
+        Ok(())
+    }
+
+    /// Exercise all selections, a short last page and the four-slot directory.
+    ///
+    /// # Errors
+    /// Returns the first selection, status, paint or clear mismatch.
+    #[test]
+    fn each_list_and_slot_focus_survives_full_page_changes() -> Result<(), Message> {
+        use capture_ui::{CaptureUi, Completion, Context, Input as Gesture, SaveAvailability, Slot};
+        let mut state = Probe::new();
+        let mut trace = Trace::default();
+        for id in 0_u8..7 {
+            state.state_mut().catalog.observe(Advertisement::new(
+                Peer {
+                    address: [id; 6],
+                    random: false,
+                },
+                ReportKind::Connectable,
+                -100,
+                if id == 0 {
+                    &[5, 9, b'L', b'o', b'n', b'g']
+                } else {
+                    &[2, 9, b'S']
+                },
+                0,
+            ));
+        }
+        for selected in 0..7 {
+            state.state_mut().selected = selected;
+            trace.pixels.clear();
+            render(&mut trace, &state, 2).checked()?;
+            check_focus(&trace, 76, 30, selected & 3)?;
+        }
+        let mut ui = CaptureUi::new();
+        let context = Context {
+            save: SaveAvailability::Ready,
+            revision: 1,
+        };
+        check_eq!(
+            ui.input(Gesture::XHold, 0, context),
+            Some(capture_ui::Action::Refresh { id: 1 })
+        );
+        let slots = [
+            Slot::SavedBlocked { generation: u64::MAX },
+            Slot::Empty,
+            Slot::Corrupt,
+            Slot::Unsupported,
+        ];
+        check!(ui.complete(1, Completion::listed(slots, [None; 4])));
+        for selected in 0..4 {
+            check_eq!(usize::from(ui.selected()), selected);
+            trace.pixels.clear();
+            render_slots(&mut trace, &ui, ProbeDiagnostics::default()).checked()?;
+            check_focus(&trace, 78, 29, selected)?;
+            check_eq!(ui.input(Gesture::Turn(1), 2, context), None);
+        }
+        Ok(())
+    }
+
+    /// Reversals at a clamped end must move immediately, even after evidence
+    /// shrinks or a queued recovery returns to the list.
+    ///
+    /// # Errors
+    /// Returns an unexpected page, screen, radio action or missing peer.
+    #[test]
+    fn live_page_clamps_after_each_edge_and_recovery() -> Result<(), Message> {
+        let mut state = probe();
+        begin_inspection(&mut state)?;
+        let last = page_count(&state).checked_sub(1).checked()?;
+        check!(last > 1);
+        for (delta, expected) in [
+            (i32::MAX, last),
+            (-1_i32, last.saturating_sub(1)),
+            (i32::MIN, 0),
+            (-1_i32, 0),
+            (1_i32, 1),
+        ] {
+            check_eq!(state.input(Input::Rotate(delta), 1), None);
+            state.clamp_live_page();
+            check_eq!(state.state().page, expected);
+        }
+        state.state_mut().page = last;
+        state.state_mut().catalog = Catalog::new();
+        check_eq!(state.input(Input::Rotate(0), 2), None);
+        state.clamp_live_page();
+        check!(state.state().page < last);
+        check_eq!(
+            state.input(Input::Recover, 3).map(|request| request.action),
+            Some(Action::Scan(true))
+        );
+        check_eq!(state.state().screen, Screen::List);
+        check_eq!(state.state().page, 0);
+        Ok(())
+    }
 
     /// A formatter may fail after writing a valid prefix; drawing retains that exact prefix.
     struct Partial;
@@ -2334,9 +2582,9 @@ mod tests {
         let mut rows = Vec::<Message>::new();
         let mut sink = |row: &str| rows.push(row.into());
         let mut emit = EvidenceLines::new(Some(&mut sink));
-        emit.formatted(format_args!("{}{suffix}", prefix.get(..49).checked()?));
-        emit.formatted(format_args!("{prefix}"));
-        emit.formatted(format_args!("{} {}", i64::MIN, u64::MAX));
+        emit_row!(emit, "{}{suffix}", prefix.get(..49).checked()?);
+        emit_row!(emit, "{prefix}");
+        emit_row!(emit, "{} {}", i64::MIN, u64::MAX);
         check_eq!(emit.count, 3);
         check_eq!(
             rows,
@@ -2398,7 +2646,7 @@ mod tests {
         });
         collection_view::summary(
             &metadata,
-            Counts::default(),
+            Counts::default,
             &mut EvidenceLines::new(Some(&mut |entry| rows.push(entry.into()))),
         );
         for id in ReadId::ALL {
@@ -2484,6 +2732,8 @@ mod tests {
         let len = capture::encode(&state, build, 5100, &mut bytes).checked()?;
         let mut decoder = capture::Decoder::new();
         let view = decoder.decode(bytes.get(..len).checked()?).checked()?;
+        check_pages(|emit| details(&state, 5100, emit))?;
+        check_pages(|emit| saved_details(&view, emit))?;
         let mut live = Vec::<Message>::new();
         let mut saved = Vec::<Message>::new();
         details(
@@ -2603,7 +2853,7 @@ mod tests {
         let calls = Cell::new(0);
         let mut count = EvidenceLines::new(None);
         count.text("heading");
-        count.formatted(format_args!("{}", Observed(&calls)));
+        emit_row!(count, "{}", Observed(&calls));
         check_eq!(count.count, 2);
         check_eq!(calls.get(), 0);
 
@@ -2611,10 +2861,28 @@ mod tests {
         let mut collect = |line: &str| rows.push(line.into());
         let mut draw = EvidenceLines::new(Some(&mut collect));
         draw.text("heading");
-        draw.formatted(format_args!("{}", Observed(&calls)));
+        emit_row!(draw, "{}", Observed(&calls));
         check_eq!(draw.count, count.count);
         check_eq!(calls.get(), 1);
         check_eq!(rows, ["heading", "observed"]);
+
+        let mut visible = Vec::<Message>::new();
+        let mut capture = |line: &str| visible.push(line.into());
+        let mut page = EvidenceLines::page(1, &mut capture);
+        let expressions = Cell::new(0_usize);
+        let observe = || {
+            expressions.set(expressions.get().saturating_add(1));
+            Observed(&calls)
+        };
+        for index in 0_usize..32 {
+            emit_row!(page, "{index} {}", observe());
+        }
+        check_eq!(page.count, 32);
+        check_eq!(expressions.get(), 10);
+        check_eq!(calls.get(), 11);
+        check_eq!(visible.len(), 10);
+        check_eq!(visible.first().checked()?, "10 observed");
+        check_eq!(visible.last().checked()?, "19 observed");
         Ok(())
     }
     /// Covers all byte values, partial rows and malformed UUID lengths against independent hex formatting.

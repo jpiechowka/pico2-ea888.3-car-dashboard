@@ -23,31 +23,32 @@ pub(super) fn details(
         emit.text("Identity attempt evidence unavailable");
         return;
     };
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "Stage {} / cleanup {}",
         stage_label(trial.metadata().stage),
         cleanup_label(trial.metadata().cleanup)
-    ));
-    emit.formatted(format_args!("Started at: {} ms", trial.metadata().started_at_ms));
-    emit.formatted(format_args!("Last stage at: {} ms", trial.metadata().updated_at_ms));
+    );
+    emit_row!(emit, "Started at: {} ms", trial.metadata().started_at_ms);
+    emit_row!(emit, "Last stage at: {} ms", trial.metadata().updated_at_ms);
     if let Some(at) = trial.metadata().ended_at_ms {
-        emit.formatted(format_args!("Ended at: {at} ms"));
+        emit_row!(emit, "Ended at: {at} ms");
     }
     if let Some(fault) = trial.metadata().fault.as_ref() {
-        emit.formatted(format_args!("First failure: {}", stage_label(fault.stage)));
-        emit.formatted(format_args!("Failure observed: {} ms", fault.at_ms));
-        emit.formatted(format_args!("Failure: {}", reason_label(fault.reason)));
+        emit_row!(emit, "First failure: {}", stage_label(fault.stage));
+        emit_row!(emit, "Failure observed: {} ms", fault.at_ms);
+        emit_row!(emit, "Failure: {}", reason_label(fault.reason));
         match fault.reason {
             Reason::Protocol(error) => {
-                emit.formatted(format_args!("Protocol error: {}", decode_label(error)));
+                emit_row!(emit, "Protocol error: {}", decode_label(error));
                 if let DecodeError::UnexpectedType(kind) | DecodeError::Remote(kind) = error {
-                    emit.formatted(format_args!("Reply type: 0x{kind:02X}"));
+                    emit_row!(emit, "Reply type: 0x{kind:02X}");
                 }
             }
             Reason::Transport(transport) => {
-                emit.formatted(format_args!("Transport domain: {}", domain_label(transport.domain)));
+                emit_row!(emit, "Transport domain: {}", domain_label(transport.domain));
                 if let Some(code) = transport.code {
-                    emit.formatted(format_args!("Transport code: 0x{code:04X}"));
+                    emit_row!(emit, "Transport code: 0x{code:04X}");
                 } else {
                     emit.text("Transport code: unavailable");
                 }
@@ -71,21 +72,31 @@ pub(super) fn details(
     }
     vendor_rows(trial, emit);
     channel_rows(trial, emit);
+    response_rows(trial, emit);
+}
+
+/// Appends the INFO submission, bounded raw response and any complete fields
+/// from `trial` to `emit`. Missing timing and partial bytes stay explicit.
+fn response_rows(
+    trial: &Evidence,
+    emit: &mut EvidenceLines<'_>,
+) {
     if let Some(at) = trial.metadata().request_submitted_at_ms {
-        emit.formatted(format_args!("INFO submitted: {at} ms"));
+        emit_row!(emit, "INFO submitted: {at} ms");
         emit.text("TX: 1F 11 00 00 / not peer acknowledgment");
     } else {
         emit.text("INFO submission: unconfirmed");
     }
-    emit.formatted(format_args!(
+    emit_row!(
+        emit,
         "RX {} bytes / {} SDUs",
         trial.metadata().observed_bytes,
         trial.metadata().sdu_count
-    ));
+    );
     if trial.metadata().sdu_count == 0 {
         emit.text("Largest SDU: unavailable");
     } else {
-        emit.formatted(format_args!("Largest SDU: {} bytes", trial.metadata().max_sdu_bytes));
+        emit_row!(emit, "Largest SDU: {} bytes", trial.metadata().max_sdu_bytes);
     }
     emit.text(if trial.raw_incomplete() {
         "RX HEX / retained prefix only"
@@ -104,11 +115,15 @@ pub(super) fn details(
         field("Serial", id.serial, emit);
         field("Firmware", id.firmware, emit);
     }
-    emit.text(if trial.successful() {
-        "INFO + cleanup complete / identity only"
-    } else {
-        "Partial or failed identity trial"
-    });
+    emit_row!(
+        emit,
+        "{}",
+        if trial.successful() {
+            "INFO + cleanup complete / identity only"
+        } else {
+            "Partial or failed identity trial"
+        }
+    );
     emit.text("Device-supplied text; not authentication");
 }
 
@@ -219,8 +234,8 @@ fn scalar(
     emit: &mut EvidenceLines<'_>,
 ) {
     match value {
-        Some(number) => emit.formatted(format_args!("{label}: {number}")),
-        None => emit.formatted(format_args!("{label}: unavailable")),
+        Some(number) => emit_row!(emit, "{label}: {number}"),
+        None => emit_row!(emit, "{label}: unavailable"),
     }
 }
 
@@ -233,10 +248,12 @@ fn channel_rows(
     emit: &mut EvidenceLines<'_>,
 ) {
     if let Some(channel) = trial.metadata().channel.as_ref() {
-        emit.formatted(format_args!(
+        emit_row!(
+            emit,
             "Offered RX MTU/MPS: {}/{}",
-            channel.offered_mtu, channel.offered_mps
-        ));
+            channel.offered_mtu,
+            channel.offered_mps
+        );
         scalar("Offered credits", Some(channel.offered_credits), emit);
         scalar("Local RX MTU bytes", channel.local_mtu, emit);
         scalar("Local RX MPS bytes", channel.local_mps, emit);
@@ -257,17 +274,15 @@ fn vendor_rows(
     emit: &mut EvidenceLines<'_>,
 ) {
     for (uuid, observed) in VENDOR_UUIDS.iter().zip(&trial.metadata().vendor_values) {
-        emit.formatted(format_args!("VENDOR READ {uuid:04X} / raw, uninterpreted"));
+        emit_row!(emit, "VENDOR READ {uuid:04X} / raw, uninterpreted");
         if let Some(reading) = observed.as_ref() {
-            emit.formatted(format_args!(
+            emit_row!(
+                emit,
                 "Handle {:04X} / service {:04X}",
-                reading.handle, reading.service_start
-            ));
-            emit.formatted(format_args!(
-                "{} / {} ms",
-                read_label(reading.result),
-                reading.elapsed_ms
-            ));
+                reading.handle,
+                reading.service_start
+            );
+            emit_row!(emit, "{} / {} ms", read_label(reading.result), reading.elapsed_ms);
             if let Some(failure) = reading.failure {
                 reason_line("Read error", failure, emit);
             }

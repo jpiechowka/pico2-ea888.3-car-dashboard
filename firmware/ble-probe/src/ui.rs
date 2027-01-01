@@ -216,7 +216,7 @@ fn update(
         {
             action_apply(action, captures, model, bytes, decoder, now);
         }
-        model.state_mut().page = model.state().page.min(discovery::page_count(model).saturating_sub(1));
+        model.clamp_live_page();
     }
     // Inputs use fresh observations; the earlier diagnostic snapshot can
     // precede a newly opened prompt and must not look like time reversal.

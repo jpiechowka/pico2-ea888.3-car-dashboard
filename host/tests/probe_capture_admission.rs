@@ -296,6 +296,41 @@ mod tests {
         })
     }
 
+    /// Two committed copies of unequal lengths retain old-format protection and
+    /// preserve the exact number of verified journal reads, including partial pages.
+    ///
+    /// # Errors
+    /// Reports an incorrect generation, read budget, accidental write or changed payload.
+    #[test]
+    fn directory_header_checks_are_bounded_by_committed_payload_pages() -> Result<(), String> {
+        block_on(async {
+            let mut flash = Flash::new();
+            let supported = evidence([1; 6], false, b"Old")?;
+            let mut newer = future(evidence([2; 6], true, b"New")?)?;
+            newer.resize(journal::PAYLOAD_MAX, 0xAD);
+            for bytes in [&supported, &newer] {
+                let saved = journal::save_slot(&mut flash, 0, bytes).await.checked()?;
+                check_eq!(usize::try_from(saved.length).checked()?, bytes.len());
+            }
+            let writes = flash.writes;
+            flash.calls = 0;
+            let slot = admission::inspect(&mut flash, 0).await.checked()?;
+            check_eq!(slot.slot(), Slot::SavedBlocked { generation: 1 });
+            let payload_pages = supported
+                .len()
+                .div_ceil(journal::PAGE_BYTES)
+                .checked_add(newer.len().div_ceil(journal::PAGE_BYTES))
+                .checked()?;
+            let inspection = payload_pages.checked_add(4).checked()?;
+            check_eq!(
+                flash.calls,
+                inspection.checked_mul(2).checked()?.checked_add(2).checked()?
+            );
+            check_eq!(flash.writes, writes);
+            Ok(())
+        })
+    }
+
     /// Failure at every directory read boundary returns no identity and leaves all flash bytes/writes unchanged.
     ///
     /// # Errors

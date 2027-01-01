@@ -3354,28 +3354,58 @@ pub fn check_header(
     prefix: &[u8],
     payload_length: usize,
 ) -> Result<(), CaptureError> {
+    checked_header(&mut Reader { bytes: prefix }, payload_length).map(|_header| ())
+}
+
+/// Header fields from the same immutable prefix as the checked length and CRC.
+/// The body, record bounds and relationships are still untrusted.
+struct CheckedHeader {
+    /// Supported capture format discriminator.
+    version: u16,
+    /// Declared number of ordered records after the metadata.
+    count: u16,
+    /// Declared metadata length in bytes, excluding the envelope.
+    metadata_len: u16,
+    /// Expected CRC of every byte following the 24-byte envelope.
+    body_crc: u32,
+}
+
+/// Consumes the envelope in `reader`, comparing its declared size with
+/// `payload_length` bytes. Returns the parsed fields with the cursor at the body.
+///
+/// # Errors
+/// Preserves the size, framing, version, length and integrity error order of
+/// [`check_header`]. Discard the partially advanced cursor on failure.
+fn checked_header(
+    reader: &mut Reader<'_>,
+    payload_length: usize,
+) -> Result<CheckedHeader, CaptureError> {
     if payload_length > PAYLOAD_MAX {
         return Err(CaptureError::TooLarge);
     }
-    let mut reader = Reader { bytes: prefix };
+    let prefix = reader.bytes;
     if reader.take(8)? != MAGIC {
         return Err(CaptureError::Magic);
     }
-    if !matches!(reader.u16()?, 1..=TRACE_SCHEMA) {
+    let version = reader.u16()?;
+    if !matches!(version, 1..=TRACE_SCHEMA) {
         return Err(CaptureError::Version);
     }
     let total = usize::from(reader.u16()?);
     if total != payload_length || total < HEADER {
         return Err(CaptureError::Truncated);
     }
-    // The record count, metadata length and body checksum are covered by
-    // this CRC but only interpreted when the full payload is available.
-    let (header, suffix) = prefix.split_at_checked(20).ok_or(CaptureError::Truncated)?;
-    let header_crc = Reader { bytes: suffix }.u32()?;
-    if crc32(header) != header_crc {
+    let header = CheckedHeader {
+        version,
+        count: reader.u16()?,
+        metadata_len: reader.u16()?,
+        body_crc: reader.u32()?,
+    };
+    let header_crc = reader.u32()?;
+    if crc32(prefix.get(..20).ok_or(CaptureError::Truncated)?) != header_crc {
         return Err(CaptureError::Integrity);
     }
-    Ok(())
+    Ok(header)
 }
 
 /// Validate the full body and its relationships; header admission alone does not.
@@ -3398,26 +3428,15 @@ fn decode_into<'capture>(
     metadata: &'capture mut CaptureMetadata,
     bytes: &'capture [u8],
 ) -> Result<CaptureView<'capture>, CaptureError> {
-    check_header(bytes, bytes.len())?;
-    let mut reader = Reader {
-        bytes: bytes.get(8..).ok_or(CaptureError::Truncated)?,
-    };
-    let version = reader.u16()?;
-    let total = usize::from(reader.u16()?);
-    let count = reader.u16()?;
-    let metadata_len = usize::from(reader.u16()?);
-    let body_crc = reader.u32()?;
-    let header_crc = reader.u32()?;
-    if total != bytes.len()
-        || crc32(bytes.get(..20).ok_or(CaptureError::Truncated)?) != header_crc
-        || crc32(reader.bytes) != body_crc
-    {
+    let mut reader = Reader { bytes };
+    let header = checked_header(&mut reader, bytes.len())?;
+    if crc32(reader.bytes) != header.body_crc {
         return Err(CaptureError::Integrity);
     }
     let mut meta = Reader {
-        bytes: reader.take(metadata_len)?,
+        bytes: reader.take(usize::from(header.metadata_len))?,
     };
-    read_metadata(&mut meta, metadata, version)?;
+    read_metadata(&mut meta, metadata, header.version)?;
     let mut view = CaptureView {
         metadata,
         records: reader.bytes,
@@ -3429,7 +3448,7 @@ fn decode_into<'capture>(
     let mut previous = 0;
     let mut collection_count = 0_u16;
     let mut terminal_count = 0_u16;
-    for _ in 0..count {
+    for _ in 0..header.count {
         let tag = *reader.bytes.first().ok_or(CaptureError::Truncated)?;
         if !(1..=6).contains(&tag) || tag < previous || (tag >= 5 && metadata.schema_version < 6) {
             return Err(CaptureError::InvalidData);
