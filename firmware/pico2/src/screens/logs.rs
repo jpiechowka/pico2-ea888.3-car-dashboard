@@ -12,7 +12,8 @@ use crate::profiling;
 /// Draws a stable log snapshot into `display` using optional sequence `anchor` and current control
 /// `map`.
 ///
-/// Each bounded section updates `work` around a yield. Source locks end before drawing; cancellation
+/// The header clears the entire previous page. Each bounded section updates `work` around a yield.
+/// Source locks end before drawing. Cancellation
 /// may leave a partial framebuffer, which must not be submitted as a completed scene. This requires an
 /// infallible software surface. The flusher owns transfer errors after submission.
 pub(crate) async fn draw_logs_page<D>(

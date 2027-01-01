@@ -1,6 +1,7 @@
 //! Capacity-one ownership handoff between renderer and the sole SPI/DMA owner.
 //!
 //! Receive deadlines quarantine lifecycle state; they never cancel bus work.
+#[cfg(feature = "frame-trace")]
 use core::cell;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
@@ -11,8 +12,10 @@ use dashboard_pico2::display::telemetry::FrameTrace;
 use dashboard_pico2::display::transfer::{PanelState, flush_oriented_plan};
 #[cfg(feature = "frame-trace")]
 use dashboard_pico2::display::window;
+#[cfg(feature = "frame-trace")]
 use dashboard_pico2::input_trace;
 use dashboard_pico2::view_config::Orientation;
+#[cfg(feature = "frame-trace")]
 use embassy_sync::blocking_mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -21,6 +24,7 @@ use embassy_sync::watch;
 use embassy_time::{Duration, Instant, with_timeout};
 
 use crate::drivers::St7789Flusher;
+#[cfg(feature = "frame-trace")]
 use crate::peripherals;
 
 /// Affine frame requests; a queued request owns its framebuffer until completion.
@@ -39,10 +43,12 @@ pub(crate) static BUFFER_WAITS: AtomicU32 = AtomicU32::new(0);
 pub(crate) static FLUSH_BUFFER_IDX: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// Wrapping count of successful HAL transfer completions, not panel refreshes.
 pub(crate) static COMPLETED_FRAMES: AtomicU32 = AtomicU32::new(0);
-/// Coherent input-counter snapshot read under a short cross-core critical section.
+#[cfg(feature = "frame-trace")]
+/// Coherent input-counter snapshot for the trace window only.
 pub(crate) static INPUT_COUNTS: blocking_mutex::Mutex<CriticalSectionRawMutex, cell::Cell<input_trace::InputCounters>> =
     blocking_mutex::Mutex::new(cell::Cell::new(input_trace::InputCounters::ZERO));
 
+#[cfg(feature = "frame-trace")]
 /// Publishes `counts` after replacing encoder drop/discard fields with queue totals.
 /// The whole snapshot is replaced atomically under the counter mutex.
 pub(crate) fn publish_input_counts(mut counts: input_trace::InputCounters) {

@@ -558,11 +558,13 @@ mod canvas_view {
         ui: Ui
     ) -> impl IntoView {
         let preview = RwSignal::new(Preview::default());
+        let outline = Memo::new(move |_| ui.build.with(|build| build.options.simple_outline));
         let revision = Memo::new(move |_| ui.editor.with(Editor::revision));
         let json = Memo::new(move |_| json_editor::projection(&ui));
         let source = Memo::new(move |_| ui.dock.sim.with(ControlSimulator::source_key));
         let effect = Effect::new(move |_| {
             revision.track();
+            outline.track();
             json.track();
             source.track();
             ui.dock.inspection_stamp.track();
@@ -634,6 +636,7 @@ mod canvas_view {
                     };
                     let mut result = Ok(());
                     preview.update(|current_preview| {
+                        current_preview.select_outline(outline.get_untracked());
                         result = (|| {
                             let simulation = ui.dock.mode.get_untracked() == PreviewMode::Simulation;
                             let draft = editor.diagnostic();

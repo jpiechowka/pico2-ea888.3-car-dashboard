@@ -342,6 +342,7 @@ pub(super) fn submit(
         ui.simulate(|sim| {
             ui.dock.timing.update(|replay| {
                 result = (|| {
+                    replay.select_outline(ui.build.with_untracked(|build| build.options.simple_outline));
                     let submitted = replay
                         .render_simulation_submitted(sim, token)
                         .map_err(RenderIssue::Preview)?;

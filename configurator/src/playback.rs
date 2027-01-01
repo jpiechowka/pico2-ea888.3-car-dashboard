@@ -859,8 +859,19 @@ impl ControlSimulator {
         now_ms: u64,
         values: Option<[f32; 8]>,
     ) {
+        self.advance_signals(now_ms, values, now_ms);
+    }
+
+    /// Apply optional scalar `values` and ignition phase `signal_ms` with common receipt `now_ms`.
+    /// Suppress any held input if this sample retires the startup screen.
+    fn advance_signals(
+        &mut self,
+        now_ms: u64,
+        values: Option<[f32; 8]>,
+        signal_ms: u64,
+    ) {
         let was_startup = self.simulation.startup_active();
-        self.simulation.advance_to(now_ms, values);
+        self.simulation.advance_signals(now_ms, values, signal_ms);
         if was_startup && !self.simulation.startup_active() {
             self.gestures.suppress_held();
         }
@@ -879,6 +890,11 @@ impl ControlSimulator {
         values: Option<[f32; 8]>,
     ) {
         self.advance_acquisition(now_ms, values);
+        self.finish_sample();
+    }
+
+    /// Expire feedback and publish output at the accepted clock without fabricating a frame receipt.
+    fn finish_sample(&mut self) {
         self.simulation.session.expire_feedback(self.simulation.now_ms);
         // Same synthetic summary completion used by the existing controls UI.
         if !self.simulation.render_transport {
@@ -1463,6 +1479,14 @@ impl ControlSimulator {
         }
         let elapsed = at_ms.saturating_sub(SAMPLE_START_MS);
         let mut values = demo::values(elapsed);
+        if self.scenario == Scenario::Normal {
+            // Waveform phase is boot-relative. Timestamps, dwell and logs use the simulator clock.
+            self.advance_signals(at_ms, Some(values), elapsed);
+            self.finish_sample();
+            self.scenario_seeded = true;
+            self.physical_at(self.held, EncoderBatch::default(), at_ms);
+            return Ok(());
+        }
         let mut ignition = demo::ignition_values(at_ms);
         let ingest = match self.scenario {
             Scenario::Missing => false,
@@ -1534,12 +1558,7 @@ impl ControlSimulator {
             }
             Scenario::Normal | Scenario::SourceFault | Scenario::DelayedResetAck | Scenario::DroppedCompletion => true,
         };
-        if ingest && self.scenario == Scenario::Normal {
-            // Established shared Demo batch semantics include explicitly synthetic
-            // operating context; custom/diagnostic/witness inputs remain typed.
-            self.advance_to(at_ms, Some(values));
-        }
-        if ingest && self.scenario != Scenario::Normal {
+        if ingest {
             let accepted = self.simulation.model.ingest_ignition_demo(ignition, at_ms);
             self.simulation.record_submission(accepted);
             for (channel, value) in Channel::ALL.into_iter().zip(values) {

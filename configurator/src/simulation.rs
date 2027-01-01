@@ -77,17 +77,32 @@ impl Simulation {
     ///
     /// Advancing time without samples can still deliver a command result. See
     /// [`capacity_one_queue_keeps_identity_and_publishes_result_without_samples`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/configurator/src/simulation.rs).
+    #[cfg(test)]
     pub(super) fn advance_to(
         &mut self,
         now_ms: u64,
         values: Option<[f32; 8]>,
+    ) {
+        self.advance_signals(now_ms, values, now_ms);
+    }
+
+    /// Admit optional scalar `values` and cylinders generated at `signal_ms` together.
+    /// Use `now_ms` for both receipt times, command results, freshness and expiry.
+    /// The normal scenario starts its waveform at zero despite the synthetic log offset.
+    pub(super) fn advance_signals(
+        &mut self,
+        now_ms: u64,
+        values: Option<[f32; 8]>,
+        signal_ms: u64,
     ) {
         // At most one real sample per call. No replay proportional to elapsed time.
         // Preserve the shared model's rejection semantics for backdated readings.
         if let Some(batch) = values {
             let scalar = self.model.ingest_batch(batch, now_ms);
             self.record_submission(scalar);
-            let ignition = self.model.ingest_ignition_demo(demo::ignition_values(now_ms), now_ms);
+            let ignition = self
+                .model
+                .ingest_ignition_demo(demo::ignition_values(signal_ms), now_ms);
             self.record_submission(ignition);
         }
         if let Ok(command) = self.queue.try_receive() {
@@ -147,6 +162,9 @@ impl Simulation {
         &mut self,
         now: u64,
     ) {
+        if !self.startup_active() {
+            return;
+        }
         let attention = PresentedScene::capture(
             self.configuration(),
             &self.snapshot(),

@@ -135,8 +135,8 @@ pub(crate) async fn draw_profiling_page<D>(
     // end synchronously before every yield. No lock or owner is held here.
     let snapshot = DebugData::from(data);
     let page = DebugPage::new(&snapshot, map);
-    for line in DebugLine::ALL {
-        page.draw_line(display, line);
+    for index in 0..DebugLine::ALL.len() {
+        page.draw_fresh_row(display, index);
         work.checkpoint().await;
     }
 }

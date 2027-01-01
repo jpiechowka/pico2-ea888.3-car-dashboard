@@ -48,7 +48,9 @@ use dashboard_core::ui::CENTERED;
 use dashboard_core::vehicle_status::VehicleStatus;
 use dashboard_core::view_state::{WarningPage, WarningPager};
 use dashboard_core::widgets::draw_warning_page;
+use dashboard_core::widgets::primitives::ValueOutline;
 use dashboard_core::{animations, demo};
+use dashboard_helper_protocol::OutlineStyle;
 use embedded_graphics::pixelcolor::raw::RawU16;
 
 use crate::json_input::{JsonPreviewProof, inspection_view};
@@ -203,6 +205,8 @@ pub enum PreviewMode {
 /// released.
 #[cfg_attr(doc, doc = include_str!("playback/examples/preview-storage.md"))]
 pub struct Preview {
+    /// Build-selected glyph treatment for future draws. A pending frame retains its original pixels.
+    outline: ValueOutline,
     /// Last appearance or simulation rendering family.
     mode: PreviewMode,
     /// Shared smoothing/range presentation cache, reset when continuity is not proven.
@@ -273,6 +277,7 @@ impl Preview {
     #[inline]
     pub fn new() -> Self {
         Self {
+            outline: ValueOutline::default(),
             mode: PreviewMode::Appearance,
             presentation: PresentationState::new(),
             simulation_epoch: None,
@@ -289,6 +294,28 @@ impl Preview {
             prepared_status: CacheExhaustionStatus::EMPTY,
             pending: None,
         }
+    }
+
+    /// Select `style` for the next projection. Pending pixels, timing and accepted bytes stay intact.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_configurator::preview::Preview;
+    /// use dashboard_helper_protocol::OutlineStyle;
+    /// let mut preview = Preview::new();
+    /// preview.select_outline(OutlineStyle::Detailed);
+    /// assert_eq!(preview.pending_frame(), None, "selection does not submit");
+    /// ```
+    #[inline]
+    pub const fn select_outline(
+        &mut self,
+        style: OutlineStyle,
+    ) {
+        self.outline = match style {
+            OutlineStyle::Simple => ValueOutline::Simple,
+            OutlineStyle::Detailed => ValueOutline::Detailed,
+        };
     }
 
     /// Returns the most recently selected rendering family; startup/debug draw-only routes do not necessarily change
@@ -706,7 +733,9 @@ impl Preview {
         } else {
             session.view_id()
         };
-        let layout = Layout::new(config, view, false).ok_or(PreviewError::UnknownView(view))?;
+        let layout = Layout::new(config, view, false)
+            .ok_or(PreviewError::UnknownView(view))?
+            .with_outline(self.outline);
         let snapshot = simulation.snapshot();
         let now = if inspection {
             simulation.display_now_ms()
@@ -725,7 +754,7 @@ impl Preview {
         self.simulation_epoch = epoch;
         let prepared = self
             .presentation
-            .prepare(config, &snapshot, view, now, session.boost_psi());
+            .prepare_layout(layout, &snapshot, now, session.boost_psi());
         let readings = if candidate.is_some() {
             prepared.without_rule_state()
         } else {
@@ -812,7 +841,9 @@ impl Preview {
         if self.pending.is_some() {
             return Err(PreviewError::PendingFrame);
         }
-        let layout = Layout::new(config, view, false).ok_or(PreviewError::UnknownView(view))?;
+        let layout = Layout::new(config, view, false)
+            .ok_or(PreviewError::UnknownView(view))?
+            .with_outline(self.outline);
         let now = appearance_time(options)?;
         self.prepared_status = CacheExhaustionStatus::from_config(config.cache_identity_status());
 
@@ -865,7 +896,7 @@ impl Preview {
         }
         let readings = self
             .presentation
-            .prepare_appearance(config, &snapshot, view, now, options.boost_psi);
+            .prepare_appearance_layout(layout, &snapshot, now, options.boost_psi);
         let scene = DashboardScene {
             readings: Some(&readings),
             layout: Some(layout),
@@ -1082,12 +1113,16 @@ impl Preview {
                 .prepared_status
                 .union(CacheExhaustionStatus::from_config(status(&config)));
             let mut presentation = PresentationState::new();
+            let Some(projection) = Layout::new(&config, selected_view, false) else {
+                continue;
+            };
+            let layout = projection.with_outline(self.outline);
             let readings = presentation
-                .prepare(&config, snapshot, selected_view, now, options.boost_psi)
+                .prepare_layout(layout, snapshot, now, options.boost_psi)
                 .without_rule_state();
             let scene = DashboardScene {
                 readings: Some(&readings),
-                layout: Layout::new(&config, selected_view, false),
+                layout: Some(layout),
                 measurements: snapshot,
                 status: VehicleStatus::Demo,
                 now_ms: now,

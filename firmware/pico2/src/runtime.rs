@@ -29,8 +29,8 @@ use dashboard_pico2::settings::policy::{Policy, SaveTicket, Status};
 use dashboard_pico2::startup::{Exit, Startup, StartupProfile, StartupTheme};
 use dashboard_pico2::status_led::{LedController, PresentedLed, PresentedScene};
 use dashboard_pico2::vehicle_status::VehicleStatus;
+use dashboard_pico2::view_config::Orientation;
 use dashboard_pico2::view_config::startup_asset::{Asset, Validator};
-use dashboard_pico2::view_config::{Geometry, Orientation};
 use dashboard_pico2::view_state::WarningPager;
 use dashboard_pico2::warning_state::{WarningFeedback, WarningRequests};
 use dashboard_pico2::{animations, clock_profile, input_trace, logging, startup, view_config as views};
@@ -396,6 +396,10 @@ pub(crate) struct Runtime {
     gestures: ControlGestures,
     /// Decoded startup policy.
     startup_profile: StartupProfile,
+    /// Last completed built-in raster per physical lease, independent of panel completion.
+    startup_frames: [Option<startup::StartupFrame>; 2],
+    /// Immutable count from the admitted configuration, never a count of working ECU sources.
+    configured_sources: u8,
     /// Completed-frame startup timing and phase.
     startup: Startup,
     /// Incremental validation while custom art is pending.
@@ -621,6 +625,14 @@ impl Runtime {
         // Each retained render buffer remembers its own orientation, including
         // inverted modes that share geometry but still require a full repaint.
         let rendered_orientations = [None; 2];
+        let configured_sources = board
+            .dashboard_configuration
+            .config
+            .config()
+            .sources
+            .iter()
+            .filter(|source| source.definition != views::DefinitionId::Disabled)
+            .fold(0_u8, |count, _source| count.strict_add(1));
         let gestures = ControlGestures::new();
         let (startup_profile, mut startup) =
             Startup::from_encoded(&DASHBOARD_STARTUP_PROFILE, Instant::now().as_millis());
@@ -678,6 +690,8 @@ impl Runtime {
             btn_y,
             gestures,
             startup_profile,
+            startup_frames: [None; 2],
+            configured_sources,
             startup,
             startup_validation,
             startup_asset,
@@ -1038,6 +1052,7 @@ impl Runtime {
             startup_scene.attention,
         );
         if startup_before && !self.startup.active() {
+            self.startup_frames = [None; 2];
             self.gestures.suppress_held();
             self.presentation.reset();
         }
@@ -1046,32 +1061,32 @@ impl Runtime {
         } else {
             self.board.session.overlay(&self.board.dashboard_configuration.config)
         };
-        let warning_page =
-            if !self.startup.active() && self.board.session.page() == Page::Dashboard && user_overlay.is_none() {
-                self.board.warning_pager.select(
-                    &self.board.dashboard_configuration.config,
-                    &self.measurements,
-                    self.board.session.view_id(),
-                    observation.now_ms,
-                    observation.blink_on,
-                )
-            } else {
-                self.board.warning_pager.pause(observation.now_ms);
-                None
-            };
-        let visible_overlay = Overlay::configured_for_page(self.board.session.page(), user_overlay, warning_page);
-        let presented_scene = if self.startup.active() {
-            startup_scene.startup(self.startup_profile.warning_led)
-        } else {
-            PresentedScene::capture(
+        let page = self.board.session.page();
+        let presented_scene = if !self.startup.active() && page == Page::Dashboard && user_overlay.is_none() {
+            PresentedScene::paged(
                 &self.board.dashboard_configuration.config,
                 &self.measurements,
-                self.board.session.page(),
                 self.board.session.view_id(),
-                visible_overlay,
                 observation.now_ms,
+                observation.blink_on,
+                &mut self.board.warning_pager,
             )
+        } else {
+            self.board.warning_pager.pause(observation.now_ms);
+            if self.startup.active() {
+                startup_scene.startup(self.startup_profile.warning_led)
+            } else {
+                PresentedScene::capture(
+                    &self.board.dashboard_configuration.config,
+                    &self.measurements,
+                    page,
+                    self.board.session.view_id(),
+                    Overlay::configured_for_page(page, user_overlay, None),
+                    observation.now_ms,
+                )
+            }
         };
+        let visible_overlay = presented_scene.overlay;
         self.input_tracker
             .exclude_obscured(visible_overlay.and_then(Overlay::warning_phase).is_some());
 
@@ -1107,6 +1122,7 @@ impl Runtime {
         };
         if *rendered_orientation != Some(orientation) || self.panel_history.target_orientation() != Some(orientation) {
             self.dashboard_cache.invalidate(render_idx);
+            self.startup_frames = [None; 2];
             *rendered_orientation = Some(orientation);
         }
         // CLIPPY-LOCAL D026 — Rendering requires an exclusive lease.
@@ -1143,6 +1159,11 @@ impl Runtime {
         let geometry = display.geometry();
         self.presentation.reset();
         self.dashboard_cache.invalidate(render_idx);
+        let retained = match token.buffer {
+            BufferId::First => &mut self.startup_frames[0],
+            BufferId::Second => &mut self.startup_frames[1],
+        };
+        let previous = retained.take();
         if self.startup.phase() == startup::Phase::Splash && self.startup_profile.theme == StartupTheme::Custom {
             if let Some(asset) = self.startup_asset {
                 let frame = asset.frame_at(
@@ -1186,48 +1207,41 @@ impl Runtime {
                 let Ok(()) = display.clear(BLACK);
             }
         } else {
-            startup::draw(
-                display,
-                self.startup.phase(),
-                self.startup_profile,
-                self.startup.elapsed(observation.now_ms),
-                self.board.dashboard_configuration.config.config().reduced_motion,
-                startup::StartupFacts {
-                    vehicle: observation.vehicle_status,
-                    config_ok: self.board.dashboard_configuration.fault.is_none(),
-                    settings_loaded: self.board.has_saved_settings,
-                    configured_sources: self
-                        .board
-                        .dashboard_configuration
-                        .config
-                        .config()
-                        .sources
-                        .iter()
-                        .filter(|source| source.definition != views::DefinitionId::Disabled)
-                        .fold(0_u8, |count, _source| count.strict_add(1)),
-                },
-            );
+            let phase = self.startup.phase();
+            let elapsed = self.startup.elapsed(observation.now_ms);
+            let reduced = self.board.dashboard_configuration.config.config().reduced_motion;
+            let facts = startup::StartupFacts {
+                vehicle: observation.vehicle_status,
+                config_ok: self.board.dashboard_configuration.fault.is_none(),
+                settings_loaded: self.board.has_saved_settings,
+                configured_sources: self.configured_sources,
+            };
+            let next = startup::StartupFrame::key(geometry, phase, self.startup_profile, elapsed, reduced, facts);
+            if next.is_none() || previous != next {
+                startup::draw(display, phase, self.startup_profile, elapsed, reduced, facts);
+            }
+            *retained = next;
         }
         render_work.checkpoint().await;
 
         true
     }
 
-    /// Draws changed cells of `render_idx` into `display` using the resolved `geometry`,
-    /// `observation` and optional `visible_overlay`. Suspended checkpoints do not count toward `render_work`.
+    /// Draws changed cells of `render_idx` into `display` using its native geometry,
+    /// `observation` and optional `visible_overlay`.
+    ///
+    /// Suspended checkpoints do not count toward `render_work`.
     async fn draw_dashboard(
         &mut self,
         display: &mut St7789Renderer<'_>,
         render_idx: usize,
-        geometry: Geometry,
         observation: &Observation,
         visible_overlay: Option<Overlay>,
         render_work: &mut profiling::RenderWork,
     ) {
-        let readings = self.presentation.prepare(
-            &self.board.dashboard_configuration.config,
+        let readings = self.presentation.prepare_layout(
+            self.board.dashboard_layout,
             &self.measurements,
-            self.board.session.view_id(),
             observation.now_ms,
             self.board.session.boost_psi(),
         );
@@ -1245,16 +1259,11 @@ impl Runtime {
             backgrounds: [BLACK; 8], // Shared configured renderer owns warning colours.
             overlay: visible_overlay,
         };
-        let redraw = self.dashboard_cache.prepare_in(render_idx, &scene, geometry);
-        redraw.begin(display, &scene);
-        render_work.checkpoint().await;
-        for cell in 0..8 {
-            if redraw.cells & (1 << cell) != 0 {
-                scene.draw_cell(display, cell);
+        self.dashboard_cache
+            .draw_staged(display, render_idx, &scene, async || {
                 render_work.checkpoint().await;
-            }
-        }
-        redraw.finish(display, &scene);
+            })
+            .await;
     }
 
     /// Draws a single coherent debug snapshot for `render_idx` and `observation` into the cleared `display`.
@@ -1344,19 +1353,11 @@ impl Runtime {
         observation: &Observation,
         render_work: &mut profiling::RenderWork,
     ) {
-        let geometry = display.geometry();
         let render_idx = token.buffer.index();
         match self.board.session.page() {
             Page::Dashboard => {
-                self.draw_dashboard(
-                    display,
-                    render_idx,
-                    geometry,
-                    observation,
-                    scene.visible_overlay,
-                    render_work,
-                )
-                .await;
+                self.draw_dashboard(display, render_idx, observation, scene.visible_overlay, render_work)
+                    .await;
             }
             Page::Debug => {
                 self.presentation.reset();
@@ -1368,7 +1369,7 @@ impl Runtime {
             Page::Logs => {
                 self.presentation.reset();
                 self.dashboard_cache.invalidate(render_idx);
-                let Ok(()) = display.clear(BLACK);
+                // Preserve the yield before capture. The Logs header owns the full clear.
                 render_work.checkpoint().await;
                 let controls = &self.board.dashboard_configuration.config.config().controls;
                 draw_logs_page(display, self.board.session.log_anchor(), controls, render_work).await;
@@ -1444,6 +1445,8 @@ impl Runtime {
         token: FrameToken,
     ) {
         self.input_tracker.maintenance_gap();
+        self.startup_frames = [None; 2];
+        #[cfg(feature = "frame-trace")]
         tasks::flush::publish_input_counts(self.input_tracker.counters());
         // CLIPPY-LOCAL D030 — A drained save frame is bound to the previously admitted ticket.
         #[expect(
@@ -1511,7 +1514,7 @@ impl Runtime {
         let mut plan = if cfg!(feature = "full-frame") || reference.is_none() {
             DamagePlan::full_in(geometry)
         } else {
-            DamagePlan::between_in(geometry, next_frame.pixels(), render_frame.pixels())
+            DamagePlan::for_completed(geometry, next_frame.pixels(), render_frame.pixels())
         };
         if plan.is_empty() && !self.led_presentation.equivalent(scene.presented_scene) {
             // Identical pixels with a new episode still need completed ownership.
@@ -1524,8 +1527,11 @@ impl Runtime {
         (plan, reference)
     }
 
-    /// Publishes input counters and returns telemetry for the render interval `render_start` to `render_end`.
-    /// `blocked_us` measures lease waiting. `render_cycles` excludes yields. An `idle` scene submits no input.
+    /// Record `idle` input correlation and return a deferred trace for the render
+    /// interval `render_start` to `render_end`. Idle frames drop it without sampling.
+    ///
+    /// `blocked_us` measures lease waiting. Optional `render_cycles` excludes yields.
+    /// Only submission may take the pending input and sample the queue clock.
     pub(crate) fn trace(
         &mut self,
         render_start: Instant,
@@ -1533,25 +1539,28 @@ impl Runtime {
         blocked_us: u64,
         render_cycles: Option<u64>,
         idle: bool,
-    ) -> RenderTrace {
+    ) -> impl FnOnce(&mut Self) -> RenderTrace + use<> {
         if idle {
             self.input_tracker.no_damage();
         }
+        #[cfg(feature = "frame-trace")]
         tasks::flush::publish_input_counts(self.input_tracker.counters());
-        RenderTrace {
-            start_us: render_start.as_micros(),
-            end_us: render_end.as_micros(),
-            queued_us: Instant::now().as_micros(),
-            blocked_us,
-            sample_us: self
-                .measurements
-                .sensors()
-                .iter()
-                .filter_map(SensorSnapshot::sampled_at_ms)
-                .min()
-                .and_then(|ms| ms.checked_mul(1000)),
-            active_cycles: render_cycles,
-            input: if idle { None } else { self.input_tracker.submitted() },
+        move |owner| {
+            RenderTrace {
+                start_us: render_start.as_micros(),
+                end_us: render_end.as_micros(),
+                queued_us: Instant::now().as_micros(),
+                blocked_us,
+                sample_us: owner
+                    .measurements
+                    .sensors()
+                    .iter()
+                    .filter_map(SensorSnapshot::sampled_at_ms)
+                    .min()
+                    .and_then(|ms| ms.checked_mul(1000)),
+                active_cycles: render_cycles,
+                input: owner.input_tracker.submitted(),
+            }
         }
     }
 
@@ -1577,7 +1586,7 @@ impl Runtime {
         self.apply_outputs();
     }
 
-    /// Queues `render_frame` under `token` for `orientation`, recording `trace` and `scene`.
+    /// Materialize `trace` then queue `render_frame` under `token` for `orientation` and `scene`.
     ///
     /// The `damage` tuple carries the plan and completed partial base, if applicable.
     /// Waits for hardware-owner startup without canceling the bus transfer.
@@ -1589,11 +1598,12 @@ impl Runtime {
         render_frame: FrameLease<'static>,
         token: FrameToken,
         orientation: Orientation,
-        trace: RenderTrace,
+        trace: impl FnOnce(&mut Self) -> RenderTrace,
         scene: &Scene,
         damage: (DamagePlan, Option<FrameToken>),
     ) {
         let (plan, reference) = damage;
+        let telemetry = trace(self);
         assert_eq!(
             self.panel_history
                 .queue(token, if plan.is_full() { None } else { reference }),
@@ -1602,7 +1612,7 @@ impl Runtime {
         );
         assert_eq!(self.lifecycle.queue(token), Ok(()), "another frame is still in flight");
         tasks::recovery::DISPLAY_PENDING.store(true, Ordering::Relaxed);
-        let request = render_frame.submit_plan_in(token, trace, plan, orientation);
+        let request = render_frame.submit_plan_in(token, telemetry, plan, orientation);
         assert!(
             self.led_presentation.submit(token, scene.presented_scene),
             "pending indicator submission"

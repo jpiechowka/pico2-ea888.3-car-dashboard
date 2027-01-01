@@ -47,6 +47,126 @@ mod tests {
     use super::fixture_checks::{Checked as _, check, check_eq};
 
     #[test]
+    /// Switching build outlines must affect the next frame and preserve the frozen pending pixels.
+    ///
+    /// # Errors
+    /// Returns failed projection, stale-token acceptance or an outline that silently stayed fixed.
+    fn build_outline_follows_all_gauges_and_waits_for_pending_bytes() -> Result<(), String> {
+        use dashboard_configurator::event_adapters::{RenderIssue, complete_simulation_pixels};
+        use dashboard_core::display::pipeline::{BufferId, FrameToken};
+        use dashboard_helper_protocol::OutlineStyle;
+        let mut preview = Preview::new();
+        for kind in GaugeKind::ALL {
+            let mut raw = default_config();
+            for widget in &mut raw.widgets {
+                widget.colors.background = Color(0x2104);
+                widget.gauge.kind = kind;
+            }
+            let config = validate(raw).checked()?;
+            preview.select_outline(OutlineStyle::Simple);
+            check_eq!(
+                preview.render(&config, 1, PreviewOptions::default()).checked()?.len(),
+                320 * 240 * 4
+            );
+            let simple = preview.rgb565().to_vec();
+            preview.select_outline(OutlineStyle::Detailed);
+            check_eq!(
+                preview.render(&config, 1, PreviewOptions::default()).checked()?.len(),
+                320 * 240 * 4
+            );
+            check!(preview.rgb565() != simple, "outline unavailable for {kind:?}");
+            preview.select_outline(OutlineStyle::Simple);
+            check_eq!(
+                preview.render(&config, 1, PreviewOptions::default()).checked()?.len(),
+                320 * 240 * 4
+            );
+            check!(preview.rgb565() == simple);
+        }
+        // Hold the source and clock fixed. Dark grey exposes both outlines on this same sample.
+        let mut raw = default_config();
+        for widget in &mut raw.widgets {
+            widget.colors.background = Color(0x2104);
+        }
+        let mut sim = ControlSimulator::new(validate(raw).checked()?);
+        sim.scenario_step(sim.now_ms()).checked()?;
+        let token = FrameToken {
+            buffer: BufferId::First,
+            sequence: 1,
+        };
+        let held = preview.render_simulation_submitted(&mut sim, token).checked()?.to_vec();
+        let next = FrameToken {
+            buffer: BufferId::Second,
+            sequence: 2,
+        };
+        preview.select_outline(OutlineStyle::Detailed);
+        check_eq!(
+            complete_simulation_pixels(&mut sim, &mut preview, token, |_| Err(RenderIssue::CanvasDraw)),
+            Err(RenderIssue::CanvasDraw)
+        );
+        preview.select_outline(OutlineStyle::Simple);
+        preview.select_outline(OutlineStyle::Detailed);
+        check_eq!(
+            preview.render_simulation_submitted(&mut sim, next).err(),
+            Some(PreviewError::PendingFrame)
+        );
+        check_eq!(preview.pending_frame(), Some(token));
+        check!(preview.pending_pixels(&sim, token).checked()? == held);
+        check_eq!(sim.completed_frame(), None);
+        let mut retried = false;
+        complete_simulation_pixels(&mut sim, &mut preview, token, |pixels| {
+            retried = pixels == held;
+            Ok(())
+        })
+        .checked()?;
+        check!(retried);
+        check_eq!(sim.completed_frame(), Some(token));
+        check_eq!(preview.pending_frame(), None);
+        check!(preview.pending_pixels(&sim, token).is_none());
+        let mut reference = Preview::new();
+        reference.select_outline(OutlineStyle::Detailed);
+        let detailed = reference.render_simulation(&sim).checked()?;
+        check!(detailed != held);
+        check!(preview.render_simulation_submitted(&mut sim, next).checked()? == detailed);
+        check_eq!(sim.completed_frame(), Some(token));
+        check_eq!(preview.pending_frame(), Some(next));
+        check!(preview.pending_pixels(&sim, token).is_none());
+        complete_simulation_pixels(&mut sim, &mut preview, next, |_| Ok(())).checked()?;
+        check_eq!(sim.completed_frame(), Some(next));
+        check_eq!(preview.pending_frame(), None);
+        preview.select_outline(OutlineStyle::Simple);
+        check!(preview.render_simulation(&sim).checked()? == held);
+        Ok(())
+    }
+
+    #[test]
+    /// Normal playback uses one relative signal clock but absolute receipt times, including wrap.
+    ///
+    /// # Errors
+    /// Returns any failed scenario step, stale value or mismatch against the firmware generator.
+    fn normal_ignition_uses_the_same_signal_origin_as_scalar_demo() -> Result<(), String> {
+        use dashboard_core::demo::ignition_values;
+        use dashboard_core::ignition::Cylinder;
+        let mut sim = ControlSimulator::new(fixture()?);
+        let origin = sim.now_ms();
+        for elapsed in [0_u64, 1, 1999, 2000, 4000, 5999, 6000, 7999, 8000, 8001, 65_000] {
+            let now = origin.checked_add(elapsed).checked()?;
+            sim.scenario_step(now).checked()?;
+            let ignition = sim.snapshot().ignition();
+            for (cylinder, expected) in Cylinder::ALL.into_iter().zip(ignition_values(elapsed)) {
+                check_eq!(ignition.received_at_ms(cylinder), Some(now));
+                check_eq!(
+                    ignition.value_at(cylinder, DataMode::Demo, now).map(f32::to_bits),
+                    Some(expected.to_bits())
+                );
+            }
+        }
+        let before = sim.snapshot();
+        check!(sim.scenario_step(origin).is_err());
+        check_eq!(sim.snapshot(), before);
+        Ok(())
+    }
+
+    #[test]
     /// Candidate widget positions read live sensor values without borrowing accepted rule peaks, latches or warning
     /// state.
     ///
