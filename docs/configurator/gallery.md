@@ -13,6 +13,9 @@ draft repair, presets, performance traces and a checked Demo build.
 
 ## Action feedback
 
+The [outline comparison](building.md#preview-the-selected-outline) shows how
+compiler options affect the synthetic preview and the next simulated frame.
+
 | Project export | Failed build |
 | --- | --- |
 | [![Project download requested](../images/gallery/studio/export-notice.png)](../images/gallery/studio/export-notice.png) | [![Build error directing the user to the job log](../images/gallery/studio/job-notice.png)](../images/gallery/studio/job-notice.png) |

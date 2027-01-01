@@ -17,6 +17,20 @@ render. A generic executor yield is not the start condition. The compile-time
 `serial-display` feature preserves the same ownership checks but waits for
 completion before rendering another frame.
 
+Each lease retains its own [staged draw state](../../crates/dashboard-core/src/instrument_panel.rs).
+Only complete draws may seed reuse. Dropping the draw at a checkpoint invalidates
+that lease. A lease with no cells to repaint can still differ from the last
+completed panel. Always run the [damage checks](partial-updates.md).
+Built-in startup stills retain a per-lease identity across equal frames.
+Custom artwork still decodes and verifies the selected frame row by row.
+Debug clears once then paints each ordinal. Standalone row updates erase old
+text. Logs clears in its header before painting the captured history.
+
+The renderer accounts for input without damage before releasing an idle token.
+Only submission materializes the trace and consumes represented input.
+Only `frame-trace` builds copy input totals to the trace window. Work samples,
+completion counters and watchdog progress keep their own clocks.
+
 The renderer sets a 250 ms deadline for each start or completion event. With
 `frame-trace`, the [flusher](../../firmware/pico2/src/tasks/flush.rs) also
 wakes after one second without a request to check for a due

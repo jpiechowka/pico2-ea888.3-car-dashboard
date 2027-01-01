@@ -13,16 +13,22 @@ identical black pixels and 180° flips. Render invalidation also compares the qu
 panel target, so rapid landscape → portrait → landscape selection cannot reuse a
 stale retained image. Partial updates resume only from matching completed content.
 
-The planner compares exact RGB565 pixels in 16 by 16 tiles, unions adjacent
-tiles and merges equal vertical runs. It holds at most 16 rectangles. Exceeding
-that budget or selecting rectangles covering at least 75% of the panel
-uses one full-frame transfer. More than 128 payload DMA starts also forces a
-full frame: an alternating vertical-stripe fixture otherwise required 2400
-starts for half an image. The fixture failed before adding this guard.
-These thresholds are provisional; physical
-SPI command/DMA setup costs have not been measured.
+The [planner](../../crates/dashboard-core/src/display/regions.rs) skips exactly
+equal leading RGB565 rows in each 16-row band. It resumes tile comparison on
+the first differing row without shrinking the 16×16 transfer bounds, consumes
+each clean separator once and merges identical vertical runs. A seventeenth
+region or at least 75% coverage still forces a full transfer.
 
-Unchanged images at the same orientation emit no commands. Their ready token is
+The conservative `between_in` comparison falls back to full above 128 payload
+starts. After a complete diff against the proven base, `for_completed` may
+instead send one contiguous window from the topmost to the bottommost dirty
+row, including clean rows in between. The expanded window must cover strictly
+less than 115,200 bytes. A ninth narrow tile row can qualify. A full-height
+stripe cannot. These limits bound work. Actual SPI setup costs need measurement.
+
+Identical pixels still require a transfer on the first ready startup frame
+and when the previous LED or acknowledgment evidence is no longer equivalent.
+Otherwise equivalent frames at the same orientation emit no commands. Their ready token is
 discarded, the last completed reference remains untouched, and the UI suspends for 16 ms. Input,
 acquisition and render progress remain supervised while display progress is
 marked idle. A later queue generation starts a fresh display watchdog deadline,
@@ -103,7 +109,8 @@ Each framebuffer now retains exact formatted text, colors, time-expiring peak
 and trend indicators, font/critical flags, canonical graph values and overlays.
 The cache uses the same text formatters as the widgets. Removing or replacing
 an opaque popup restores the full underlay; another page invalidates only the
-buffer it overwrites. Equal images at the same orientation still emit no SPI commands.
+buffer it overwrites. Equal images can idle only when their completed
+presentation identity also matches and startup needs no first transfer.
 
 Four retained-scene tests exercise 240 scripted scenes, alternating and repeated
 buffer selection, unit/FPS changes, every popup, history/reset, page overwrites,

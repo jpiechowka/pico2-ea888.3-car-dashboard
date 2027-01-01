@@ -222,6 +222,7 @@ The editor runs on loopback port 8080. The helper listens on
 | --- | --- |
 | [Review the build panel](../images/gallery/studio/build.jpg) | Choose Demo or [BLE prototype](../images/gallery/studio/profile.jpg). Review job logs, cancel or download a PowerShell build recipe. |
 | [Resolve the hardware settings](../images/gallery/studio/options.jpg) | Compare requested and actual SPI, CPU and voltage setpoint. Expand the clock divisors, optimization, outline, display path, tracing and normalized inputs. |
+| [Preview outline selection](../images/gallery/studio/outline-options.png) | Change **Simple outline** under rendering options. Check [both outlines](building.md#preview-the-selected-outline) on a contrasting background. |
 | [Expert custom clocks](../images/gallery/studio/custom-clocks.jpg) | Check PLL and divider results. Software admission cannot establish hardware safety. |
 | [Connect](../images/gallery/studio/connected.jpg) · [Check prerequisites](../images/gallery/studio/ready.jpg) | Connection reads status. Check tools explicitly. The screenshot keeps the local tool paths collapsed and the BOOTSEL device list unscanned. |
 | [Follow a job](../images/gallery/studio/job-progress.png) | Match the job ID and stage. Two passed stages out of four can still leave most of the work ahead. |
@@ -246,7 +247,10 @@ a candidate. This workspace is read-only. See the [signal catalogue](../vehicle/
 
 ## Capture record
 
-These sets use isolated Edge profiles and production Wasm builds captured on
+The outline panel was captured in an isolated Edge session at 1600×1150 on
+1 January 2027 with the release Wasm browser-test build. The adjacent
+synthetic comparison uses output from the shared Studio renderer.
+The following sets use isolated Edge profiles and production Wasm builds captured on
 30 December 2026. The manifests record image dimensions and SHA-256 digests.
 
 - [Startup, timing and retired selections](../images/gallery/workflows/startup-capture.json)

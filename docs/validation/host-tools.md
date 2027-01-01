@@ -338,3 +338,8 @@ checks independently and keep the transition result. Never override the
 base or skip a failure. Verify the next candidate with its actual predecessor
 and report both outcomes. A changed source snapshot can also invalidate an
 existing firmware receipt even when the policy comparison succeeds.
+
+The [firmware performance review](../performance/firmware-pass.md#independent-control-review)
+records a worked transition for new display callbacks, wireless owner
+fingerprints, the vendor source aggregate and a help-text change inside a reviewed Leptos macro. The
+checker keeps exact family matches and all existing stack reserves.

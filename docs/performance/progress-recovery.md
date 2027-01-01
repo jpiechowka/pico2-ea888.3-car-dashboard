@@ -2,9 +2,12 @@
 
 The dashboard watchdog starts after HAL initialization and before core 1 is
 launched. The initial 15-second limit bounds startup failure. After display
-initialization, a core-0 task checks progress every 50 ms. Outside flash
-maintenance it feeds the watchdog with a two-second hardware deadline only
-when all progress checks pass.
+initialization, a core-0 task checks progress every 50 ms and on maintenance
+mailbox readiness. Both supervisors [keep the periodic deadline](../../firmware/pico2/src/supervision.rs)
+across early wakes. Begin permits one entry feed. An early End does not
+cause an extra feed. Outside maintenance, ordinary feeds require a due
+periodic observation and passing health checks. The hardware deadline is two
+seconds. A fault takes priority even on an early wake.
 
 - Acquisition, rendering and input must each advance within 500 ms.
   A completed input reconnect failure counts as progress.

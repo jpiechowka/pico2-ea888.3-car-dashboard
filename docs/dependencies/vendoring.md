@@ -136,6 +136,14 @@ lack `prepare_response`, `response_ready` and `send_prepared`.
 
 ## Verify the checked-in copies
 
+The [TX change and independent review](../performance/firmware-pass.md#independent-control-review)
+also affect the [attribute inventory](../../crates/dashboard-tools/src/suppressions/inventory.rs).
+It hashes complete upstream files containing lint decisions. An edit to the
+TX path therefore changed the aggregate even though the two original unused
+method attributes in `bluetooth.rs` and their attached methods stayed intact.
+Recheck against the upstream archive and the prior aggregate before updating
+that evidence.
+
 Run these read-only checks from the repository root.
 
 ```text

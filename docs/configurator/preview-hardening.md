@@ -1,5 +1,17 @@
 # Value sizing and diagnostic previews
 
+The [outline selection](building.md#preview-the-selected-outline) is a build
+option. The preview, isolated invalid-widget projection and fresh simulator
+submission use the same validated layout and selected glyph treatment.
+The physical build specializes the same drawing code to one outline.
+Changing this option leaves the project bytes intact. An already submitted
+canvas frame retains its original pixels through a failed upload and retry.
+
+Normal timing simulation samples scalar and ignition signals at the same
+elapsed time. The absolute simulator clock still timestamps receipt,
+freshness, warning dwell and history. Manual inputs and diagnostic scenarios
+keep their own injection rules. See the [parity checks](../performance/firmware-pass.md).
+
 ## Contract and implementation order
 
 1. Preserve a source-frozen four-workload renderer baseline before changing

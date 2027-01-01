@@ -85,6 +85,24 @@ from an older recipe that sets startup environment variables. New recipes pass
 paths explicitly, clear those two variables during the build and restore the
 caller's values on success and failure.
 
+## Preview the selected outline
+
+Open **Build & Flash → Compiler & options → Rendering and diagnostic options**.
+Checked **Simple outline** uses two shadow offsets. Clear it for eight.
+The same choice drives the appearance preview, next fresh simulator
+submission and normalized build options. It does not change the EAV.
+An in-flight or failed upload keeps its original pixels until completion
+or retirement. On a black background the difference can be invisible.
+
+![Studio rendering options and synthetic preview](../images/gallery/studio/outline-options.png)
+
+The following Studio preview uses the same synthetic frame and a dark gray
+widget background for both builds. The images are enlarged 2× without smoothing.
+
+| Simple | Detailed |
+| --- | --- |
+| ![Two-offset preview](../images/gallery/studio/outline-simple.png) | ![Eight-offset preview](../images/gallery/studio/outline-detailed.png) |
+
 ## Reproducible PowerShell workflow
 
 Run [Setup](setup-tools.md) once and repeat after any host tool change.

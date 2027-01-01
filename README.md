@@ -952,6 +952,20 @@ The optional `longan-rx12` build remains available for that separate alternative
 
 ## Performance optimizations
 
+The [firmware performance review](docs/performance/firmware-pass.md) covers
+the dashboard and all three capture utilities. It lists the measured changes,
+the deferred experiments and the limits of the host and linked-image checks.
+Rendering retains both framebuffer leases. After an interrupted draw the
+next render rebuilds that lease. A new warning episode can require a transfer
+even when its pixels look identical to the one already on screen.
+
+In Studio, **Build & Flash → Compiler & options → Rendering and diagnostic
+options → Simple outline** controls both the appearance preview and the
+next submitted simulation frame. [Compare the two modes](docs/configurator/building.md#preview-the-selected-outline).
+Normal simulation now runs ignition and scalar waveforms from the same
+elapsed time. Hardware FPS, CPU work windows and stack samples still require
+the Pico.
+
 The [measured optimization report](docs/performance/optimization-pass-2026-10-16.md)
 records reproducible workloads, raw samples, source identities and limitations.
 The pass preserves all gauges, animations, controls and validation gates.

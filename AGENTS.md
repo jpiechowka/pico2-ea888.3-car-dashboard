@@ -413,11 +413,34 @@ See [editor state](docs/configurator/editor-state.md),
 - When a task requires email-derived vehicle evidence, access the required mail
   first. If unavailable, report the limitation and stop that dependent research,
   as requested. Commit sanitized findings with provenance, never raw private mail.
-- For code changes, test happy paths, boundaries and relevant failure/state
-  transitions. Include invalid imports, overflow/nonfinite values, stale/missing
-  data, startup, all screens, controls/LEDs, cancellation, delayed completions,
-  reset acknowledgments and recovery as applicable. Use meaningful regressions
-  and integration/system tests, not assertions that merely copy implementation.
+- Apply this minimum to tests, regression tests and applicable benchmarks
+  for every change. Exercise happy paths, every affected state transition, all
+  validations and edge cases, absent/partial/stale data, invalid combinations,
+  failure modes, recoverable failures and return to normal service. Enumerate
+  small domains. Use boundary, generated and fault-injection cases for larger
+  domains and record coverage limits. Check observable output, ownership and
+  side effects against independent expectations throughout each sequence.
+  Prove each validation accepts valid inputs and rejects invalid ones before
+  committing effects. Test partial effects and safe retry where supported.
+- Treat Bluetooth as unstable. Exercise dropouts at each affected stage, late
+  or duplicate callbacks, missing and malformed fragments, exhausted queues and
+  credits, disconnect during submission, cancellation, recovery and a fresh
+  session. Reject obsolete generations. Never replay a possibly submitted
+  command solely because of a timeout. Benchmark failure and recovery as well as
+  clean transfers without contacting a vehicle.
+- For performance changes compare the same inputs through Studio appearance,
+  simulator, exported project, generated build options and linked firmware.
+  Keep independent reference pixels for both outline modes. Replay alternating
+  framebuffers, including zero repaint with a changed panel, overlay replacement,
+  dismissal and equal pixels with new warning authority. Verify the panel after
+  each successful completion and preserve quarantine on failure. Consult both
+  embedded driver and embedded UI reviewers before accepting display changes.
+- Include invalid imports, overflow/nonfinite values, startup, all screens,
+  controls/LEDs, delayed completions and reset acknowledgments as applicable.
+  Compare Debug, Logs and utility headers against independent pixel and timing
+  oracles. Check CPU work, RAM, stack and FPS from producer to screen, including
+  unavailable values, stale observations and valid zero. Keep the
+  [measured performance inventory](docs/performance/firmware-pass.md) current.
 - Audit existing tests and fixtures for drift. Verify native, Wasm and ARM paths
   affected by shared changes. Keep **strict nightly Clippy (`-D warnings`) in CI**.
   Exercise real browser interactions for UI changes and inspect screenshots;
