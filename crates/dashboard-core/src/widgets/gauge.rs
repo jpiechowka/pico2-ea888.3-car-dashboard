@@ -35,8 +35,8 @@ use crate::samples::SensorId;
 use crate::thresholds::BAR_TO_PSI;
 use crate::ui::{LEFT_ALIGNED, RIGHT_ALIGNED};
 use crate::widgets::cell_text;
-use crate::widgets::primitives::translated;
-use crate::widgets::value_text::{draw_fixed_value, fit_value};
+use crate::widgets::primitives::{ValueOutline, translated};
+use crate::widgets::value_text::ValueRun;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// Current indicator, scale and optional held peak, all expressed in the same display units.
@@ -623,22 +623,38 @@ pub fn draw_decorated<D>(
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
+    draw_with_value(
+        display,
+        kind,
+        bounds,
+        reading,
+        ValueRun::new(text, ValueOutline::default()),
+        psi,
+        paint,
+    );
+}
+
+/// Draws `kind` with `reading` and outlined `primary` in the admitted `bounds` of `display`.
+///
+/// `paint` supplies the palette and optional decorations. `psi` converts legacy endpoints only.
+/// Invalid bounds are inert. A failed number fit attempts a complete FIT! in the same lane.
+pub(crate) fn draw_with_value<D>(
+    display: &mut D,
+    kind: GaugeKind,
+    bounds: Rectangle,
+    reading: Reading,
+    primary: ValueRun<'_>,
+    psi: bool,
+    paint: Paint<'_>,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
     let Some((panel, graphic, value, scale)) = regions(bounds) else {
         return;
     };
     let (value_color, _, _, ticks) = paint.colors;
     let mut clipped = display.clipped(&panel);
-    draw_fixed_value(
-        &mut clipped,
-        if fit_value(text, value.size, 2).is_some() {
-            text
-        } else {
-            "FIT!"
-        },
-        value,
-        scale,
-        value_color,
-    );
+    primary.draw_or_error(&mut clipped, value, scale, value_color);
     let face = Face {
         graphic,
         reading,
@@ -768,18 +784,29 @@ impl Face<'_> {
                 }
             }
         }
+        // A complete accent follows the exact same integer stroke as its track.
+        // Keep both only at the split, in the original order at segment joins.
+        let filled = if dial {
+            0
+        } else {
+            level.unwrap_or(0).strict_mul(segments)
+        };
+        let mut segment_start = point(radius, 0);
         for index in 0..segments {
             let offset = index.strict_mul(1024);
             let next = offset.strict_add(1024);
-            let first = point(radius, offset);
-            line(display, first, point(radius, next), track, stroke);
-            if !dial
-                && let Some(current) = level
-                && offset.strict_div(segments) < current
-            {
-                let end = current.strict_mul(segments).clamp(offset, next);
-                line(display, first, point(radius, end), accent, stroke);
+            let last = point(radius, next);
+            line(
+                display,
+                segment_start,
+                last,
+                if filled >= next { accent } else { track },
+                stroke,
+            );
+            if offset < filled && filled < next {
+                line(display, segment_start, point(radius, filled), accent, stroke);
             }
+            segment_start = last;
         }
         for tick in 0_u16..=4 {
             let offset = tick.strict_mul(segments).strict_mul(256);
@@ -874,10 +901,16 @@ impl Face<'_> {
                 );
             }
         } else {
-            fill(display, Rectangle::new(origin, Size::new(width, 10)), track);
-            if let Some(current) = level {
-                fill(display, Rectangle::new(origin, Size::new(pixels(current), 10)), accent);
-            }
+            let filled = level.map_or(0, pixels);
+            fill(
+                display,
+                Rectangle::new(
+                    translated(origin, filled.cast_signed(), 0),
+                    Size::new(width.strict_sub(filled), 10),
+                ),
+                track,
+            );
+            fill(display, Rectangle::new(origin, Size::new(filled, 10)), accent);
         }
         let last = width.strict_sub(1);
         for tick in 0_u32..=4 {
@@ -946,18 +979,18 @@ impl Face<'_> {
                 color,
             );
         }
-        fill(display, Rectangle::new(origin, Size::new(12, height)), track);
-        if let Some(current) = self.reading.level() {
-            let filled = height.strict_mul(u32::from(current)).strict_div(1024);
-            fill(
-                display,
-                Rectangle::new(
-                    translated(origin, 0, height.strict_sub(filled).cast_signed()),
-                    Size::new(12, filled),
-                ),
-                accent,
-            );
-        }
+        // Round the filled extent down first. Rounding the complementary
+        // fraction instead can shift a partial bar up by one pixel.
+        let filled = height
+            .strict_mul(u32::from(self.reading.level().unwrap_or(0)))
+            .strict_div(1024);
+        let remaining = height.strict_sub(filled);
+        fill(display, Rectangle::new(origin, Size::new(12, remaining)), track);
+        fill(
+            display,
+            Rectangle::new(translated(origin, 0, remaining.cast_signed()), Size::new(12, filled)),
+            accent,
+        );
         let last = height.saturating_sub(1);
         for tick in 0_u32..=4 {
             let row = origin.y.strict_add(tick.strict_mul(last).strict_div(4).cast_signed());
@@ -1135,10 +1168,141 @@ fn regions(bounds: Rectangle) -> Option<(Rectangle, Rectangle, Rectangle, u32)> 
 /// Endpoint precision, sign normalization and bounded-width regressions.
 mod tests {
     extern crate alloc;
+    use core::iter;
+
+    use embedded_graphics::prelude::{DrawTarget as _, DrawTargetExt as _, RgbColor as _};
+
     use self::alloc::format;
     use self::alloc::string::String as Message;
-    use super::{Point, endpoint, polar};
+    use super::{Face, Paint, Point, Reading, Rectangle, Rgb565, Size, endpoint, line, polar, translated};
     use crate::ble::session::fixture_checks::{check, check_eq};
+    use crate::display::{FrameBuffer, St7789Renderer};
+
+    /// Returns an undecorated test face at `level` out of 1024, or unavailable,
+    /// with `size` in pixels. All four roles have distinct non-background colours.
+    fn fixture(
+        size: Size,
+        level: Option<u16>,
+    ) -> Face<'static> {
+        Face {
+            graphic: Rectangle::new(Point::new(23, 31), size),
+            reading: Reading {
+                min: 0.0,
+                max: 1024.0,
+                value: level.map(f32::from),
+                peak: None,
+            },
+            paint: Paint {
+                colors: (Rgb565::WHITE, Rgb565::RED, Rgb565::BLUE, Rgb565::GREEN),
+                decorations: None,
+            },
+        }
+    }
+
+    /// Paints the original track, per-segment accent and tick order into `frame` for `face`.
+    ///
+    /// The graphic is square with a diameter of 14 to 152 pixels. `level` out of 1024
+    /// controls the accent independently of production quantization. No peak or bands.
+    fn layered_arc(
+        frame: &mut FrameBuffer,
+        face: &Face<'_>,
+        level: Option<u16>,
+    ) {
+        let mut target = St7789Renderer::new(frame);
+        let mut display = target.clipped(&face.graphic);
+        let center = face.graphic.center();
+        let radius = face.graphic.size.height.strict_div(2).cast_signed().strict_sub(3);
+        let width = if radius < 35_i32 { 2 } else { 3 };
+        let point = |distance, phase| polar(center, distance, 24_576_u16.wrapping_add(phase));
+        for index in 0_u16..48 {
+            let start = index.strict_mul(1024);
+            let end = start.strict_add(1024);
+            let first = point(radius, start);
+            line(&mut display, first, point(radius, end), Rgb565::BLUE, width);
+            if let Some(value) = level
+                && start.strict_div(48) < value
+            {
+                let last = point(radius, value.strict_mul(48).clamp(start, end));
+                line(&mut display, first, last, Rgb565::RED, width);
+            }
+        }
+        for phase in [0_u16, 12_288, 24_576, 36_864, 49_152] {
+            line(
+                &mut display,
+                point(radius.strict_sub(3), phase),
+                point(radius, phase),
+                Rgb565::GREEN,
+                1,
+            );
+        }
+    }
+
+    /// Every integer indicator, seam, partial join and tick must match the earlier
+    /// layered raster even when adjacent points coincide at the smallest radius.
+    ///
+    /// # Errors
+    /// Returns the first changed diameter and quantized level.
+    #[test]
+    fn circular_strokes_match_layered_pixels_at_every_level() -> Result<(), Message> {
+        let mut reference = FrameBuffer::new();
+        let mut candidate = FrameBuffer::new();
+        for diameter in [14, 75, 76, 152] {
+            for level in iter::once(None).chain((0..=1024).map(Some)) {
+                let face = fixture(Size::new(diameter, diameter), level);
+                let mut target = St7789Renderer::new(&mut candidate);
+                target.clear_buffer(Rgb565::MAGENTA);
+                St7789Renderer::new(&mut reference).clear_buffer(Rgb565::MAGENTA);
+                layered_arc(&mut reference, &face, level);
+                face.round(&mut target.clipped(&face.graphic), false);
+                check!(candidate == reference, "diameter {diameter}, level {level:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Solid indicators match an unavailable track with an independent, bottom-
+    /// or left-anchored accent. The fixture has no markers over the filled area.
+    ///
+    /// # Errors
+    /// Returns the first changed size, direction and level, including both endpoints.
+    #[test]
+    fn solid_bars_match_full_track_overpaint_at_every_level() -> Result<(), Message> {
+        let mut reference = FrameBuffer::new();
+        let mut candidate = FrameBuffer::new();
+        for size in [Size::new(21, 17), Size::new(76, 40), Size::new(236, 151)] {
+            let empty = fixture(size, None);
+            let center = empty.graphic.center();
+            for vertical in [false, true] {
+                for level in iter::once(None).chain((0..=1024).map(Some)) {
+                    let face = fixture(size, level);
+                    let mut target = St7789Renderer::new(&mut candidate);
+                    let mut expected = St7789Renderer::new(&mut reference);
+                    target.clear_buffer(Rgb565::MAGENTA);
+                    expected.clear_buffer(Rgb565::MAGENTA);
+                    let extent = if vertical { size.height } else { size.width }.strict_sub(4);
+                    let filled = extent.strict_mul(u32::from(level.unwrap_or(0))).strict_div(1024);
+                    let accent = if vertical {
+                        empty.vertical(&mut expected);
+                        face.vertical(&mut target);
+                        Rectangle::new(
+                            translated(Point::new(center.x, 33), -6, extent.strict_sub(filled).cast_signed()),
+                            Size::new(12, filled),
+                        )
+                    } else {
+                        empty.horizontal(&mut expected, false);
+                        face.horizontal(&mut target, false);
+                        Rectangle::new(Point::new(25, center.y.strict_sub(5)), Size::new(filled, 10))
+                    };
+                    let Ok(()) = expected.fill_solid(&accent, Rgb565::RED);
+                    check!(
+                        candidate == reference,
+                        "size {size:?}, vertical {vertical}, level {level:?}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// # Errors
     /// Returns an error when interpolation across the east seam misses the last

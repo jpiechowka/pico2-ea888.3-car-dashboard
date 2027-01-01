@@ -169,9 +169,31 @@ impl<'data> HistoryView<'data> {
     #[inline]
     #[must_use = "Handle missing bounds on an empty graph"]
     pub fn bounds(self) -> Option<(f32, f32)> {
-        self.iter().filter_map(|(_, value)| value).fold(None, |bounds, value| {
+        self.values().flatten().fold(None, |bounds, value| {
             Some(bounds.map_or((value, value), |(lo, hi): (f32, f32)| (lo.min(value), hi.max(value))))
         })
+    }
+
+    /// Returns exactly sixty plot values from oldest to newest, including gaps
+    /// and blank slots before uptime zero. No timestamp conversion is needed.
+    pub(crate) fn values(self) -> impl Iterator<Item = Option<f32>> + 'data {
+        // The remainder is at most 59 on every target. The split immediately
+        // after newest puts the oldest data first and never passes the array end.
+        let split = usize::try_from(self.data.newest.rem_euclid(ORDINALS))
+            .unwrap_or(0)
+            .strict_add(1);
+        let (recent, earlier) = self.data.values.split_at(split);
+        let older_bits = if self.data.newest < ORDINALS {
+            0 // The tail belongs to negative uptime before the first turn.
+        } else {
+            self.data.valid >> split
+        };
+        let present = older_bits | (self.data.valid << earlier.len());
+        earlier
+            .iter()
+            .chain(recent)
+            .enumerate()
+            .map(move |(index, &value)| (present & (1_u64 << index) != 0).then_some(value))
     }
 
     /// Exactly sixty screen slots, oldest to newest. Before time zero is blank.
@@ -592,5 +614,80 @@ impl History {
             self.data.valid &= !mask;
             self.changed();
         }
+    }
+}
+
+#[cfg(test)]
+/// The value-only iterator must retain the timestamped API's exact slot order.
+mod tests {
+    extern crate alloc;
+    use self::alloc::format;
+    use self::alloc::string::String as Message;
+    use super::{BUCKETS, History, HistoryView};
+    use crate::ble::session::fixture_checks::{check, check_eq};
+
+    /// Compares the sixty chronological slots in `view` with public point lookups.
+    ///
+    /// # Errors
+    /// Returns the first changed slot, zero sign, missing point, or bound.
+    fn compare_slots(view: HistoryView<'_>) -> Result<(), Message> {
+        let mut values = view.values();
+        let mut expected = None;
+        for index in 0..BUCKETS {
+            let sample = view.point(index).and_then(|point| point.1);
+            check_eq!(
+                values.next().map(|value| value.map(f32::to_bits)),
+                Some(sample.map(f32::to_bits)),
+                "slot {index}"
+            );
+            if let Some(value) = sample {
+                expected = Some(expected.map_or((value, value), |(low, high): (f32, f32)| {
+                    (low.min(value), high.max(value))
+                }));
+            }
+        }
+        check!(values.next().is_none());
+        let bits = |(min, max): (f32, f32)| (min.to_bits(), max.to_bits());
+        check_eq!(view.bounds().map(bits), expected.map(bits));
+        Ok(())
+    }
+
+    /// Sweep every starting slot twice, with a sparse first turn and explicit
+    /// outages. Then exercise a late event, long jump, time reversal and reset.
+    ///
+    /// # Errors
+    /// Returns a slot, sign, gap or bounds difference at the first mismatch.
+    #[test]
+    fn plot_slots_preserve_leading_blanks_fault_gaps_signed_zero_and_wrap() -> Result<(), Message> {
+        for duration in [10_u16, 137, 900] {
+            let mut history = History::new(duration);
+            compare_slots(history.view())?;
+            for ordinal in 0_u64..=121 {
+                let now = ordinal.strict_mul(u64::from(duration)).strict_mul(1000).div_ceil(60);
+                if ordinal.is_multiple_of(9) {
+                    history.invalidate(now);
+                } else {
+                    let value = match ordinal.rem_euclid(5) {
+                        0 => -0.,
+                        1 => 0.,
+                        2 => f32::NAN,
+                        3 => -18.,
+                        _ => 41.,
+                    };
+                    history.observe(value, now);
+                }
+                compare_slots(history.view())?;
+            }
+            history.observe(-1000., u64::from(duration).strict_mul(2000));
+            compare_slots(history.view())?;
+            history.observe(-0., u64::MAX);
+            compare_slots(history.view())?;
+            check_eq!(history.advance(0), 0);
+            history.observe(0., 0);
+            compare_slots(history.view())?;
+            history.clear();
+            compare_slots(history.view())?;
+        }
+        Ok(())
     }
 }

@@ -16,10 +16,14 @@
 #[path = "../../crates/dashboard-config/tests/support/checks.rs"]
 pub mod checks;
 #[cfg(test)]
+#[path = "redraw/paint.rs"]
+pub mod paint;
+#[cfg(test)]
 pub mod redraw;
 #[cfg(test)]
 mod tests {
     //! Retained framebuffer/cache parity against complete renders across timed state, navigation and identity changes.
+    use dashboard_config::{ControlMap, Geometry, WarningColors};
     use dashboard_host_validation::acquisition::AcquisitionModel;
     use dashboard_host_validation::backlight::Brightness;
     use dashboard_host_validation::dashboard::{DashboardCache, DashboardScene, Overlay};
@@ -29,9 +33,277 @@ mod tests {
     use dashboard_host_validation::samples::SensorId;
     use dashboard_host_validation::vehicle_status::VehicleStatus;
     use dashboard_host_validation::{AlignedFrame, colors};
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::*;
+    use embedded_graphics::primitives::Rectangle;
 
     use super::checks::{Checked as _, check, check_eq};
+    use super::paint::PaintLog;
     use super::redraw;
+
+    /// Incremental Debug drawing and the complete 32-row walk agree for every native shape, including
+    /// unknown and invalid observations. A shorter independent row must erase previous glyphs.
+    ///
+    /// # Errors
+    /// Returns an error on stale pixels, a shifted line, or a full-page clear covering the wrong geometry.
+    #[test]
+    fn debug_full_walk_matches_independent_row_replacements_in_both_shapes() -> Result<(), String> {
+        use dashboard_host_validation::debug_view::{DebugData, DebugLine, DebugPage};
+        let map = ControlMap::default();
+        let mut reference = AlignedFrame::boxed();
+        let mut actual = AlignedFrame::boxed();
+        for geometry in [Geometry::Portrait, Geometry::Landscape] {
+            reference.0.fill(0);
+            for snapshot in [
+                DebugData {
+                    current_fps: Some(f32::MAX),
+                    average_fps: Some(f32::NAN),
+                    source_status: Some("LONG SOURCE STATUS  \n  END"),
+                    reset_cause: Some("WATCHDOG TIMER UNKNOWN"),
+                    settings_status: Some("VOLATILE"),
+                    config_fault: Some(true),
+                    brightness: Some(Brightness::Dim),
+                    cpu0_util_percent: Some(999),
+                    cpu1_util_percent: Some(u32::MAX),
+                    ..Default::default()
+                },
+                DebugData {
+                    source_status: Some(""),
+                    config_fault: Some(false),
+                    brightness: Some(Brightness::Off),
+                    current_fps: Some(0.0),
+                    ..Default::default()
+                },
+                DebugData::default(),
+            ] {
+                let page = DebugPage::new(&snapshot, &map);
+                for line in DebugLine::ALL {
+                    page.draw_line(&mut St7789Renderer::with_geometry(&mut reference.0, geometry), line);
+                }
+                actual.0.fill(0xDB);
+                let mut log = PaintLog::new(St7789Renderer::with_geometry(&mut actual.0, geometry));
+                page.draw(&mut log);
+                check_eq!(log.fills().first(), Some(&(log.bounding_box(), colors::BLACK)));
+                check_eq!(log.work().1, 76_800);
+                page.draw_fresh_row(&mut log, DebugLine::ALL.len());
+                page.draw_fresh_row(&mut log, usize::MAX);
+                check!(actual.0 == reference.0, "Debug repaint {geometry:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The Logs header owns the page clear even when both prior histories are poisoned.
+    /// A later log write must not alter any row in the captured window, fault or counters.
+    ///
+    /// # Errors
+    /// Returns an error for stale pixels, an extra full-frame clear or a mixed snapshot.
+    #[test]
+    fn logs_header_replaces_poisoned_frames_without_a_preclear() -> Result<(), String> {
+        use dashboard_host_validation::logging::{Level, LogStore, VISIBLE_LINES};
+        use dashboard_host_validation::logging_view::LogPage;
+        use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+        let map = ControlMap::default();
+        let store = LogStore::<NoopRawMutex>::new();
+        let mut reference = AlignedFrame::boxed();
+        let mut actual = AlignedFrame::boxed();
+        let empty = LogPage::capture(&store, None);
+        store.push(Level::Fault, 0, format_args!("first fault"));
+        for index in 1..=140 {
+            store.push(Level::Info, index, format_args!("synthetic {index}"));
+        }
+        for page in [
+            empty,
+            LogPage::capture(&store, Some(99)),
+            LogPage::capture(&store, None),
+        ] {
+            for geometry in [Geometry::Landscape, Geometry::Portrait] {
+                let mut clean = St7789Renderer::with_geometry(&mut reference.0, geometry);
+                clean.clear(colors::BLACK).checked()?;
+                page.draw_full(&mut clean);
+                page.draw_hint(&mut clean, &map);
+                for poison in [0x33, 0xCC] {
+                    actual.0.fill(poison);
+                    let mut log = PaintLog::new(St7789Renderer::with_geometry(&mut actual.0, geometry));
+                    page.draw_header(&mut log);
+                    for row in 0..=VISIBLE_LINES {
+                        store.push(Level::Fault, 200, format_args!("new fault {row}"));
+                        page.draw_row(&mut log, row);
+                    }
+                    page.draw_hint(&mut log, &map);
+                    page.draw_footer(&mut log);
+                    check_eq!(
+                        log.fills().iter().filter(|fill| fill.0 == log.bounding_box()).count(),
+                        1
+                    );
+                    check!(actual.0 == reference.0, "Logs {geometry:?} after {poison}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Exercises every corner and both sides of the three-pixel warning border
+    /// over a poisoned previous page in each blink phase and geometry.
+    ///
+    /// # Errors
+    /// Returns an error for a missing fill, misplaced stroke, unpainted hole or escaped glyph.
+    #[test]
+    fn warning_panel_is_opaque_and_clipped_in_both_phases() -> Result<(), String> {
+        use dashboard_host_validation::view_state::WarningPage;
+        use dashboard_host_validation::widgets::draw_warning_page;
+        let mut actual = AlignedFrame::boxed();
+        for geometry in [Geometry::Landscape, Geometry::Portrait] {
+            let width = usize::from(geometry.width());
+            let left = width.strict_div(2).strict_sub(108);
+            let top = usize::from(geometry.height()).strict_div(2).strict_sub(68);
+            for blink in [false, true] {
+                let palette = WarningColors::default();
+                let page = WarningPage::palette_sample(palette, blink);
+                let (border, fill) = if blink {
+                    (palette.foreground.0, palette.background.0)
+                } else {
+                    (palette.background.0, palette.foreground.0)
+                };
+                actual.0.fill(0xA5);
+                let mut log = PaintLog::new(St7789Renderer::with_geometry(&mut actual.0, geometry));
+                draw_warning_page(&mut log, page);
+                check_eq!(log.work().1, 216 * 136);
+                for (offset, pixel) in actual.0.as_chunks::<2>().0.iter().enumerate() {
+                    let column = offset.rem_euclid(width).wrapping_sub(left);
+                    let row = offset.strict_div(width).wrapping_sub(top);
+                    let word = u16::from_be_bytes(*pixel);
+                    if column >= 216 || row >= 136 {
+                        check_eq!(word, 0xA5A5);
+                    } else if !(3..213).contains(&column) || !(3..133).contains(&row) {
+                        check_eq!(word, border, "border {column} {row}");
+                    } else if !(5..211).contains(&column) || !(5..131).contains(&row) {
+                        check_eq!(word, fill, "inside edge {column} {row}");
+                    } else {
+                        check!(word == fill || word == border, "hole at {column} {row}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Full arc coverage needs the same 48 strokes as an empty track. A single
+    /// split segment costs one extra stroke. Solid bar fill area stays constant.
+    ///
+    /// # Errors
+    /// Returns an error when a covered stroke or covered solid extent is painted twice.
+    #[test]
+    fn gauge_work_is_bounded_by_visible_track_and_one_split() -> Result<(), String> {
+        use dashboard_config::GaugeKind;
+        use dashboard_host_validation::widgets::gauge::{Reading, draw};
+        let mut frame = AlignedFrame::boxed();
+        let mut measure = |kind, value| {
+            let mut log = PaintLog::new(St7789Renderer::new(&mut frame.0));
+            draw(
+                &mut log,
+                kind,
+                Rectangle::new(Point::new(0, 0), Size::new(156, 198)),
+                Reading {
+                    min: 0.0,
+                    max: 1024.0,
+                    value,
+                    peak: None,
+                },
+                "0",
+                false,
+                (Rgb565::WHITE, Rgb565::RED, Rgb565::BLUE, Rgb565::GREEN),
+            );
+            log.work()
+        };
+        let empty = measure(GaugeKind::Circular, None);
+        check_eq!(measure(GaugeKind::Circular, Some(1024.0)), empty);
+        check_eq!(measure(GaugeKind::Circular, Some(512.0)), empty);
+        check_eq!(measure(GaugeKind::Circular, Some(513.0)).0, empty.0.strict_add(1));
+        for kind in [GaugeKind::Horizontal, GaugeKind::Vertical] {
+            let area = measure(kind, None).1;
+            check!(area > 0);
+            for value in [0.0, 512.0, 1024.0] {
+                check_eq!(measure(kind, Some(value)).1, area, "{kind:?} at {value}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Matching warning and normal backgrounds must not require another full
+    /// ignition inset fill. Different backgrounds must keep the original gutter.
+    ///
+    /// # Errors
+    /// Returns an error on an inactive fixture, lost blinking or misplaced inset.
+    #[test]
+    fn ignition_blink_only_fills_a_distinct_background() -> Result<(), String> {
+        use dashboard_config::{Orientation, Placement, Span, default_config, default_ignition_widget, validate};
+        use dashboard_host_validation::configured_scene::{Layout, draw_diagnostic_widget};
+        for orientation in Orientation::ALL {
+            let mut raw = default_config();
+            raw.orientation = orientation;
+            raw.widgets.clear();
+            let mut group = default_ignition_widget(
+                1,
+                1,
+                Placement {
+                    column: 0,
+                    row: 0,
+                    span: Span::TwoByTwo,
+                },
+            );
+            group.warning.on_ms = 100;
+            raw.widgets.push(group).checked()?;
+            let config = validate(raw).checked()?;
+            let mut owner = AcquisitionModel::demo_configured(&config);
+            for now in [0, 100] {
+                check!(owner.ingest_ignition_demo([-12., 0., -0.5, 0.], now));
+            }
+            let snapshot = owner.snapshot();
+            let layout = Layout::new(&config, 1, false).checked()?;
+            check!(layout.alarm_active(0, &snapshot, 100));
+            let widget = layout.widget(0).checked()?;
+            let geometry = orientation.geometry();
+            let rect = widget.placement.rect_in(geometry).checked()?;
+            let inset = Rectangle::new(
+                Point::new(2, 28),
+                Size::new(
+                    u32::from(rect.width).strict_sub(4),
+                    u32::from(rect.height).strict_sub(4),
+                ),
+            );
+            for blink in [true, false] {
+                let scene = DashboardScene {
+                    readings: None,
+                    layout: Some(layout),
+                    measurements: &snapshot,
+                    now_ms: 100,
+                    status: VehicleStatus::Demo,
+                    blink_on: blink,
+                    boost_psi: false,
+                    fps_mode: FpsMode::Off,
+                    fps_instant: 0.,
+                    fps_average: 0.,
+                    backgrounds: [colors::BLACK; 8],
+                    overlay: None,
+                };
+                let mut frame = AlignedFrame::boxed();
+                for same in [false, true] {
+                    let mut palette = widget.colors;
+                    if same {
+                        palette.warning.background = palette.background;
+                    }
+                    let mut log = PaintLog::new(St7789Renderer::with_geometry(&mut frame.0, geometry));
+                    draw_diagnostic_widget(&mut log, &scene, 0, palette, &[]);
+                    check_eq!(
+                        log.fills().iter().filter(|fill| fill.0 == inset).count(),
+                        usize::from(blink && !same)
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// Debug/Logs repaint arbitrary prior buffers, preserve footer counters and leave no diagnostic glyphs on
     /// Dashboard.
@@ -44,7 +316,7 @@ mod tests {
         use dashboard_host_validation::logging::{Level, LogStore};
         use dashboard_host_validation::logging_view::LogPage;
         use embassy_sync::blocking_mutex::raw::NoopRawMutex;
-        let mut map = dashboard_config::ControlMap::default();
+        let mut map = ControlMap::default();
         map.screens
             .get_mut(dashboard_config::ControlPage::Debug.index())
             .checked()?

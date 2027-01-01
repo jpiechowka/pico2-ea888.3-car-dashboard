@@ -36,7 +36,7 @@ use heapless::String;
 
 use crate::configured_scene::target_geometry;
 use crate::controls::navigation_hint;
-use crate::debug_view::{draw_compact_row, draw_row};
+use crate::debug_view::draw_row;
 use crate::logging::{Counters, Entry, LOG_MSG_LEN, Level, LogStore, VISIBLE_LINES, Window};
 use crate::ui::{BLACK, GREEN, LABEL_FONT, RED, WHITE, YELLOW};
 use crate::widgets::cell_text::label;
@@ -357,9 +357,9 @@ impl LogPage {
     {
         let hint = navigation_hint(map, ControlPage::Logs, ControlPage::Dashboard);
         if portrait(display) {
-            draw_compact_row(display, 4, 288, 232, hint.as_str(), GREEN);
+            draw_row(display, (4_i32, 288_i32, 232), hint.as_str(), GREEN, true, true);
         } else {
-            draw_row(display, 4, 212, 316, hint.as_str(), GREEN);
+            draw_row(display, (4_i32, 212_i32, 316), hint.as_str(), GREEN, false, true);
         }
     }
 }

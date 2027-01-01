@@ -360,38 +360,40 @@ where
         7
     };
     let gap = if cell.size.height >= 40 { 4 } else { 2 };
-    let Some((_, heading_font)) = fitted_line(heading, Size::new(cell.size.width, heading_limit)) else {
+    let Some(fitted_heading) = fitted_line(heading, Size::new(cell.size.width, heading_limit)) else {
         return Ok(());
     };
-    let heading_height = heading_font.character_size.height;
+    let heading_height = fitted_heading.1.character_size.height;
     let padding: u32 = if cell.size.height < 28 { 2 } else { 4 };
     let value_room = cell
         .size
         .height
         .saturating_sub(padding.strict_add(gap).strict_add(heading_height));
-    let Some((_, value_font)) = fitted_line(value, Size::new(cell.size.width, value_room)) else {
+    let Some(fitted_value) = fitted_line(value, Size::new(cell.size.width, value_room)) else {
         return Ok(());
     };
-    let value_height = value_font.character_size.height;
+    let value_height = fitted_value.1.character_size.height;
     let pair_height = heading_height.strict_add(gap).strict_add(value_height);
     let top = translated(
         cell.top_left,
         0,
         cell.size.height.strict_sub(pair_height).strict_div(2).cast_signed(),
     );
-    draw_line(
+    // The pair is narrower only in height, and each row retains its measured
+    // font height. Neither line needs a second font or fallback search.
+    paint_line(
         display,
         Rectangle::new(top, Size::new(cell.size.width, heading_height)),
-        heading,
+        fitted_heading,
         panel_color(palette.label),
     )?;
-    draw_line(
+    paint_line(
         display,
         Rectangle::new(
             translated(top, 0, heading_height.strict_add(gap).cast_signed()),
             Size::new(cell.size.width, value_height),
         ),
-        value,
+        fitted_value,
         panel_color(palette.value),
     )
 }
@@ -463,9 +465,27 @@ fn draw_line<D>(
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let Some((visible, face)) = fitted_line(text, bounds.size) else {
+    let Some(fitted) = fitted_line(text, bounds.size) else {
         return Ok(());
     };
+    paint_line(display, bounds, fitted, color)
+}
+
+/// Paints a `fitted` text and font pair centered in pixel `bounds` on `display`
+/// with foreground `color`. The lane must preserve the measured width and font height.
+///
+/// # Errors
+/// Returns the first target error after any previous glyphs have been painted.
+fn paint_line<D>(
+    display: &mut D,
+    bounds: Rectangle,
+    fitted: (&str, &'static MonoFont<'static>),
+    color: Rgb565,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let (visible, face) = fitted;
     let Ok(count) = u32::try_from(visible.chars().count()) else {
         return Ok(());
     };

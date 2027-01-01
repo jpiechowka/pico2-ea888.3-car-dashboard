@@ -45,13 +45,12 @@ use crate::acquisition::DashboardSnapshot;
 use crate::alarms::RuleIndex;
 use crate::instrument_panel::DashboardScene;
 use crate::readouts::{Unit, format_value, number};
-use crate::redraw::format_fps;
 use crate::samples::{DataMode, Quality, SensorId};
 use crate::ui::{CENTERED, LABEL_FONT, LEFT_ALIGNED, RED, RIGHT_ALIGNED, TITLE_STYLE_WHITE, WHITE};
 use crate::warning_state::{Attention, WarningEligibility};
 use crate::widgets::cell_text::CellText;
-use crate::widgets::primitives::{draw_history_graph, draw_trend_arrow};
-use crate::widgets::value_text::{draw_fitted_value, draw_fixed_value, fit_value};
+use crate::widgets::primitives::{ValueOutline, draw_history_graph, draw_trend_arrow};
+use crate::widgets::value_text::{ValueRun, fit_value};
 use crate::widgets::{cell_text, gauge, ignition};
 
 /// Only the visible badge identity is retained, never another warning owner.
@@ -172,6 +171,8 @@ pub struct Layout<'config> {
     count: usize,
     /// Show fallback configuration diagnostics without replacing transport status.
     fault: bool,
+    /// Selected glyph treatment. A single variant occupies no firmware RAM.
+    outline: ValueOutline,
 }
 
 /// The view reference occupies the previous index word on 32-bit firmware.
@@ -232,6 +233,7 @@ impl<'config> Layout<'config> {
             widgets: [0; 8],
             count: 0,
             fault,
+            outline: ValueOutline::default(),
         };
         for (index, widget) in configuration.config().widgets.iter().enumerate() {
             if widget.view == view {
@@ -243,6 +245,36 @@ impl<'config> Layout<'config> {
         }
         Some(layout)
     }
+
+    /// Return this projection using `outline` for newly rendered glyphs.
+    /// Preview only. Configuration identity and sample policy are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::configured_scene::Layout;
+    /// use dashboard_core::view_config::{default_config, validate};
+    /// use dashboard_core::widgets::primitives::ValueOutline;
+    /// let cfg = validate(default_config()).ok();
+    /// let view = cfg.as_ref().and_then(|c| Layout::new(c, 1, false));
+    /// assert_eq!(
+    ///     view.map(|v| v.with_outline(ValueOutline::Detailed).id()),
+    ///     Some(1)
+    /// );
+    /// ```
+    #[cfg(feature = "alloc")]
+    #[must_use = "Draw the selected outline from the returned layout."]
+    #[inline]
+    pub const fn with_outline(
+        mut self,
+        outline: ValueOutline,
+    ) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Return the outline bound to this projection, including the firmware build default.
+    pub(crate) const fn outline(&self) -> ValueOutline { self.outline }
 
     /// Returns the selected view's validated borrowed label.
     ///
@@ -637,8 +669,8 @@ pub fn fitted_font(
     fit_value(text, Size::new(width, height), 1).map_or(&FONT_4X6, |value| value.font)
 }
 
-/// Paints the 26-pixel header into `display` using coherent `scene` telemetry
-/// and `layout` identity/fault state. Geometry follows the software surface.
+/// Paints the 26-pixel header on `display` using `scene` telemetry, `layout`
+/// identity and fault state, and a complete or hidden `fps` label.
 ///
 /// A fault alongside DEMO leaves both the view name and FPS intact.
 /// See [`configuration_fault_keeps_mode_visible_and_repairs_both_headers`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/configured_scene.rs).
@@ -646,11 +678,12 @@ pub(crate) fn draw_header<D>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     layout: &Layout<'_>,
+    fps: &str,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     if target_geometry(display) == Geometry::Portrait {
-        draw_portrait_header(display, scene, layout);
+        draw_portrait_header(display, scene, layout, fps);
         return;
     }
     let Ok(()) = Rectangle::new(Point::zero(), Size::new(320, 26))
@@ -680,13 +713,22 @@ pub(crate) fn draw_header<D>(
     let Ok(_) = Text::with_text_style(layout.name(), Point::new(148, 19), TITLE_STYLE_WHITE, CENTERED)
         .draw(&mut display.clipped(&title_bounds));
     let fps_bounds = Rectangle::new(Point::new(236, 0), Size::new(80, 26));
-    let fps = format_fps(scene.fps_mode, scene.fps_instant, scene.fps_average);
     let Ok(_) =
-        Text::with_text_style(&fps, Point::new(315, 17), small, RIGHT_ALIGNED).draw(&mut display.clipped(&fps_bounds));
+        Text::with_text_style(fps, Point::new(315, 17), small, RIGHT_ALIGNED).draw(&mut display.clipped(&fps_bounds));
+}
+
+/// One synchronous borrow of the comparison key published by the current draw.
+pub(crate) struct WidgetContent<'text> {
+    /// Formatted scalar text or cylinder lanes. Unavailable scalar keys omit text.
+    pub text: &'text CellText,
+    /// Effective data quality at the scene clock.
+    pub quality: Quality,
+    /// Qualified marker, latch and blink state independent of the label content.
+    pub warning: WidgetWarning,
 }
 
 /// Paints view-local `slot` from matching `layout` and `scene` into clipped
-/// `display` bounds. Absent slots do nothing.
+/// `display` bounds. `prepared` borrows this frame's key. Absent slots do nothing.
 ///
 /// Extreme input values remain clipped to the selected span, including 1x1 cells.
 /// See [`every_span_and_display_option_stays_inside_its_declared_rectangle`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/configured_scene.rs).
@@ -695,13 +737,14 @@ pub(crate) fn draw_widget<D>(
     scene: &DashboardScene<'_>,
     slot: usize,
     layout: &Layout<'_>,
+    prepared: Option<WidgetContent<'_>>,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     let Some(widget) = layout.widget(slot) else {
         return;
     };
-    draw_widget_palette(display, scene, slot, layout, widget.colors, None);
+    draw_widget_palette(display, scene, slot, layout, widget.colors, None, prepared);
 }
 
 /// Browser-only diagnostic projection: geometry still comes from a validated
@@ -799,7 +842,7 @@ pub fn draw_diagnostic_widget<D>(
         if advanced.set_bands(active).is_err() {
             return;
         }
-        draw_widget_palette(display, scene, slot, layout, colors, Some(&advanced));
+        draw_widget_palette(display, scene, slot, layout, colors, Some(&advanced), None);
     }
 }
 
@@ -812,7 +855,8 @@ pub(crate) fn panel_color(color: Color) -> Rgb565 { Rgb565::from(RawU16::new(col
 /// Paints `slot` from the matching `layout` and `scene` into `display`.
 ///
 /// Use `palette` and optional colour-only `diagnostic_advanced` decorations.
-/// Check placement and prepared readings before any panel writes.
+/// `prepared` borrows an optional current cached projection, including the exact
+/// warning phase. Check placement and readings before any panel writes.
 ///
 /// Slot zero with readings for an absent view leaves every original byte intact.
 /// See [`missing_prepared_slot_preserves_pixels`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/configured_scene.rs).
@@ -823,6 +867,7 @@ fn draw_widget_palette<D>(
     layout: &Layout<'_>,
     palette: WidgetColors,
     diagnostic_advanced: Option<&AdvancedDisplay>,
+    prepared: Option<WidgetContent<'_>>,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
@@ -831,11 +876,30 @@ fn draw_widget_palette<D>(
     let Some(rect) = widget.placement.rect_in(geometry) else {
         return;
     };
-    let Some(indication) = scene.widget_warning(slot) else {
-        return;
+    let (quality, indication, cached) = if let Some(key) = prepared {
+        // Even a completely unqualified ignition group has four formatted
+        // cylinder labels. Only scalar keys can leave unavailable lanes empty.
+        let has_text = key.quality == Quality::Valid || widget.channel.scalar().is_none();
+        (key.quality, key.warning, has_text.then_some(key.text))
+    } else {
+        let quality = scene.quality(slot);
+        let Some(warning) = scene.widget_warning(slot, quality) else {
+            return;
+        };
+        (quality, warning, None)
     };
-    let Some(mut text) = scene.configured_text(slot) else {
-        return;
+    let mut formatted;
+    let text = if let Some(lanes) = cached {
+        lanes
+    } else {
+        let Some(current) = scene.configured_text(slot) else {
+            return;
+        };
+        formatted = current;
+        if widget.channel.scalar().is_some() && quality != Quality::Valid {
+            formatted.0[5] = cell_text::label(quality.label());
+        }
+        &formatted
     };
     let outer = Rectangle::new(
         Point::new(i32::from(rect.x), i32::from(rect.y)),
@@ -850,26 +914,27 @@ fn draw_widget_palette<D>(
         Point::new(outer.top_left.x.strict_add(2), outer.top_left.y.strict_add(2)),
         Size::new(outer.size.width.strict_sub(4), outer.size.height.strict_sub(4)),
     );
-    let mut content = clipped.clipped(&interior);
+    // The strict inset is contained by outer. Intersect directly with the
+    // caller's target, preserving any external clip without filtering twice.
+    let mut content = display.clipped(&interior);
+    if indication.blink && palette.warning.background != palette.background {
+        let Ok(()) = content.clear(panel_color(palette.warning.background));
+    }
     let Some(channel) = widget.channel.scalar() else {
         let mut group = palette;
         if indication.blink {
             group.background = palette.warning.background;
             group.label = palette.warning.foreground;
             group.value = palette.warning.foreground;
-            let Ok(()) = content.clear(panel_color(group.background));
         }
-        let Ok(()) = ignition::draw(&mut content, interior, &widget.label, group, &text, &indication);
+        let Ok(()) = ignition::draw(&mut content, interior, &widget.label, group, text, &indication);
         return;
     };
-    let quality = scene.quality(slot);
-    if quality != Quality::Valid {
-        text.0[5] = cell_text::label(quality.label());
-    }
     let paint = ScalarPaint {
         scene,
         slot,
         widget,
+        outline: layout.outline(),
         interior,
         indication: &indication,
         palette,
@@ -878,12 +943,9 @@ fn draw_widget_palette<D>(
         decorations: diagnostic_advanced.unwrap_or(&widget.advanced),
         stoich: layout.configuration().stoich(),
     };
-    if indication.blink && palette.warning.background != palette.background {
-        let Ok(()) = content.clear(panel_color(palette.warning.background));
-    }
     match geometry {
-        Geometry::Portrait => draw_portrait_widget(&mut content, &paint, &text),
-        Geometry::Landscape => draw_landscape_widget(&mut content, &paint, &text),
+        Geometry::Portrait => draw_portrait_widget(&mut content, &paint, text),
+        Geometry::Landscape => draw_landscape_widget(&mut content, &paint, text),
     }
 }
 
@@ -895,6 +957,8 @@ struct ScalarPaint<'frame> {
     slot: usize,
     /// Selected scalar in the validated layout.
     widget: &'frame Widget,
+    /// Physical outline of this scene's numeric and gauge values.
+    outline: ValueOutline,
     /// Inset by two pixels on all four sides.
     interior: Rectangle,
     /// Persistent marker and current blink state.
@@ -979,12 +1043,12 @@ impl ScalarPaint<'_> {
             return;
         };
         let palette = self.palette;
-        gauge::draw_decorated(
+        gauge::draw_with_value(
             display,
             self.widget.gauge.kind,
             lane,
             reading,
-            primary,
+            ValueRun::new(primary, self.outline),
             false,
             gauge::Paint {
                 colors: (
@@ -1188,7 +1252,7 @@ fn draw_landscape_widget<D>(
             Span::TwoByOne => 2,
             Span::TwoByTwo => 3,
         };
-        draw_fitted_value(display, &text.0[0], lane, scale, paint.foreground(palette.value))
+        ValueRun::new(&text.0[0], paint.outline).draw(display, lane, scale, paint.foreground(palette.value))
     } else {
         let track = if paint.indication.blink {
             palette.warning.background
@@ -1285,8 +1349,8 @@ where
     }
 }
 
-/// Paints the fixed 240x26 header in `display` from `scene` telemetry and
-/// `layout` name/fault status; assumes portrait bounds and an infallible pixel target.
+/// Paints the fixed 240x26 header in `display` from `scene` telemetry,
+/// `layout` name/fault status and a complete or hidden `fps` label.
 ///
 /// A fourteen-character view name stays centered below the transport status.
 /// See [`every_portrait_gauge_span_flags_draws_bottom_row_and_matches_retained`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
@@ -1294,6 +1358,7 @@ fn draw_portrait_header<D>(
     display: &mut D,
     scene: &DashboardScene<'_>,
     layout: &Layout<'_>,
+    fps: &str,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
@@ -1309,8 +1374,7 @@ fn draw_portrait_header<D>(
     if layout.fault {
         let Ok(_) = Text::new("CONFIG!", Point::new(68, 7), tiny).draw(display);
     }
-    let fps = format_fps(scene.fps_mode, scene.fps_instant, scene.fps_average);
-    let Ok(_) = Text::with_text_style(&fps, Point::new(235, 7), tiny, RIGHT_ALIGNED).draw(display);
+    let Ok(_) = Text::with_text_style(fps, Point::new(235, 7), tiny, RIGHT_ALIGNED).draw(display);
     let Ok(_) = Text::with_text_style(
         layout.name(),
         Point::new(120, 22),
@@ -1467,6 +1531,37 @@ pub fn portrait_content_layout(
     legend_rows: u32,
     trend: bool,
 ) -> PortraitContentLayout {
+    let mut layout = portrait_lanes(bounds, text, warning_rows, graph, numeric, legend_rows, trend);
+    if layout.fits {
+        let primary = layout.text[0];
+        let value_size = if numeric {
+            primary.size
+        } else {
+            gauge::value_lane(primary).map_or(Size::zero(), |lane| lane.size)
+        };
+        layout.fits = fit_value(text[0], value_size, 3).is_some()
+            && text.iter().zip(&layout.text).skip(1).all(|(value, lane)| {
+                u32::try_from(value.len()).is_ok_and(|bytes| bytes.strict_mul(4) <= lane.size.width)
+            });
+    }
+    layout
+}
+
+/// Allocates lanes in pixel `bounds` for six bounded `text` rows, up to two
+/// `warning_rows`, four `legend_rows`, and optional `graph` and `trend` space.
+///
+/// The `numeric` primary needs eight pixels, a gauge needs 28. Invalid inputs return
+/// empty lanes. Here `fits` describes original height only. Public admission checks
+/// widths separately, while painting fits each string once in its actual lane.
+pub(crate) fn portrait_lanes(
+    bounds: Rectangle,
+    text: [&str; 6],
+    warning_rows: u32,
+    graph: bool,
+    numeric: bool,
+    legend_rows: u32,
+    trend: bool,
+) -> PortraitContentLayout {
     let empty = Rectangle::new(Point::zero(), Size::zero());
     let invalid = PortraitContentLayout {
         text: [empty; 6],
@@ -1525,22 +1620,11 @@ pub fn portrait_content_layout(
         Point::new(origin.x, details_top.strict_add(detail.cast_signed())),
         Size::new(bounds.size.width, graph_height),
     );
-    let value_size = if numeric {
-        lanes[0].size
-    } else {
-        gauge::value_lane(lanes[0]).map_or(Size::zero(), |lane| lane.size)
-    };
-    let fits =
-        fits_height
-            && fit_value(text[0], value_size, 3).is_some()
-            && text.iter().zip(&lanes).skip(1).all(|(value, lane)| {
-                u32::try_from(value.len()).is_ok_and(|bytes| bytes.strict_mul(4) <= lane.size.width)
-            });
     PortraitContentLayout {
         text: lanes,
         graph: graph_lane,
         legend,
-        fits,
+        fits: fits_height,
     }
 }
 
@@ -1648,7 +1732,7 @@ fn draw_portrait_widget<D>(
         1_u32.strict_add(u32::from(paint.indication.unavailable))
     };
     let (reference, bands) = paint.legend();
-    let lanes = portrait_content_layout(
+    let lanes = portrait_lanes(
         interior,
         text.0.each_ref().map(heapless::String::as_str),
         warning_rows,
@@ -1658,13 +1742,9 @@ fn draw_portrait_widget<D>(
         widget.shows_trend(),
     );
     portrait_header(display, paint, warning_rows);
-    let primary = if fit_value(&text.0[0], lanes.text[0].size, 3).is_some() {
-        text.0[0].as_str()
-    } else {
-        "FIT!"
-    };
+    let primary = text.0[0].as_str();
     if widget.gauge.kind.is_numeric() {
-        draw_fixed_value(display, primary, lanes.text[0], 3, paint.foreground(palette.value));
+        ValueRun::new(primary, paint.outline).draw_or_error(display, lanes.text[0], 3, paint.foreground(palette.value));
     } else {
         paint.gauge(display, primary, lanes.text[0], panel_color(palette.track));
     }

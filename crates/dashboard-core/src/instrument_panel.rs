@@ -60,6 +60,7 @@ use crate::ui::{BLACK, CENTERED, LABEL_STYLE_WHITE, VALUE_STYLE_WHITE, WHITE};
 use crate::vehicle_status::VehicleStatus;
 use crate::view_state::{PopupText, WarningPage};
 use crate::widgets::cell_text::{self, CellText};
+use crate::widgets::primitives::ValueOutline;
 use crate::widgets::{
     BoostDisplay,
     CellBounds,
@@ -71,10 +72,10 @@ use crate::widgets::{
     draw_brightness_popup,
     draw_critical_popup,
     draw_dividers,
+    draw_formatted_status_header,
     draw_fps_toggle_popup,
     draw_lambda_cell,
     draw_reset_popup,
-    draw_status_header,
     draw_temp_cell,
     draw_view_popup,
     draw_warning_page,
@@ -416,7 +417,9 @@ impl fmt::Debug for DashboardScene<'_> {
     }
 }
 impl DashboardScene<'_> {
-    /// Returns visible warning marker/stale/blink state for configured slot `cell`.
+    /// Returns visible warning marker/stale/blink state for configured slot `cell`
+    /// at the scene's effective `quality`.
+    ///
     /// Uses prepared eligibility when supplied, otherwise raw snapshot rules at the
     /// scene clock; missing layout/rule/prepared slot returns `None`.
     ///
@@ -425,6 +428,7 @@ impl DashboardScene<'_> {
     pub(crate) fn widget_warning(
         &self,
         cell: usize,
+        quality: Quality,
     ) -> Option<configured_scene::WidgetWarning> {
         let eligibility = match self.readings {
             Some(readings) => readings.widget(cell)?.warning,
@@ -435,7 +439,7 @@ impl DashboardScene<'_> {
         };
         Some(configured_scene::WidgetWarning::new(
             eligibility,
-            self.quality(cell) == Quality::Valid,
+            quality == Quality::Valid,
             self.blink_on,
         ))
     }
@@ -678,18 +682,23 @@ impl DashboardScene<'_> {
     ) where
         D: DrawTarget<Color = Rgb565, Error = Infallible>,
     {
+        self.formatted_header(display, &format_fps(self.fps_mode, self.fps_instant, self.fps_average));
+    }
+
+    /// Paints the scene header into `display` using its already formatted `fps` label,
+    /// including an empty label when the mode is off.
+    fn formatted_header<D>(
+        &self,
+        display: &mut D,
+        fps: &FpsText,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
         if let Some(layout) = self.layout.as_ref() {
-            configured_scene::draw_header(display, self, layout);
+            configured_scene::draw_header(display, self, layout, fps);
             return;
         }
-        draw_status_header(
-            display,
-            self.measurements.mode(),
-            self.status,
-            self.fps_mode,
-            self.fps_instant,
-            self.fps_average,
-        );
+        draw_formatted_status_header(display, self.measurements.mode(), self.status, fps);
     }
 
     /// Clears and draws visible slot `cell` into `display`, clipped to its own
@@ -740,7 +749,7 @@ impl DashboardScene<'_> {
         D: DrawTarget<Color = Rgb565, Error = Infallible>,
     {
         if let Some(layout) = self.layout.as_ref() {
-            configured_scene::draw_widget(display, self, cell, layout);
+            configured_scene::draw_widget(display, self, cell, layout, None);
             return;
         }
         let Some(sensor) = self.sensor_id(cell) else {
@@ -790,7 +799,7 @@ impl DashboardScene<'_> {
             text[5] = cell_text::label(key.quality.label());
         }
         let graph = cell != 0 && key.quality == Quality::Valid;
-        let lanes = configured_scene::portrait_content_layout(
+        let lanes = configured_scene::portrait_lanes(
             bounds,
             text.each_ref().map(heapless::String::as_str),
             0,
@@ -1092,13 +1101,14 @@ impl DashboardScene<'_> {
             && let Some(widget) = layout.widget(cell)
             && widget.channel.scalar().is_none()
         {
-            let warning = self.widget_warning(cell)?;
+            let quality = self.quality(cell);
+            let warning = self.widget_warning(cell, quality)?;
             return Some(CellKey {
                 widget: layout
                     .configuration()
                     .cache_identity()
                     .zip(layout.rule_index(cell).and_then(|index| u8::try_from(index).ok())),
-                quality: self.quality(cell),
+                quality,
                 source: Source::Unknown,
                 text: self.configured_text(cell)?,
                 background: configured_scene::panel_color(if warning.blink {
@@ -1141,7 +1151,7 @@ impl DashboardScene<'_> {
         }
         if let Some(layout) = self.layout.as_ref() {
             let widget = layout.widget(cell)?;
-            let warning = self.widget_warning(cell)?;
+            let warning = self.widget_warning(cell, key.quality)?;
             key.flags[1] = warning.blink;
             key.flags[2] = warning.unavailable;
             key.warning_marker = warning.marker;
@@ -1331,6 +1341,8 @@ struct CachedFrame {
     cells: [Option<CellKey>; 8],
     /// Last prepared opaque overlay; replacement/removal requires underlay restoration.
     overlay: Option<Overlay>,
+    /// Each buffer may still hold glyphs from another preview option.
+    outline: Option<ValueOutline>,
 }
 impl CachedFrame {
     /// Returns invalid/uninitialized metadata; default landscape does not imply valid pixels.
@@ -1344,6 +1356,7 @@ impl CachedFrame {
             panel: Geometry::Landscape,
             cells: [const { None }; 8],
             overlay: None,
+            outline: None,
         }
     }
 }
@@ -1603,7 +1616,9 @@ impl DashboardCache {
                 .and_then(|layout| layout.widget(slot))
                 .map(|widget| (widget.id, widget.placement))
         });
+        let outline = scene.layout.as_ref().map(Layout::outline);
         let clear = frame.panel != panel
+            || frame.outline != outline
             || frame.header.is_none()
             || frame
                 .header
@@ -1612,6 +1627,7 @@ impl DashboardCache {
             || frame.geometry != geometry
             || (frame.overlay.is_some() && frame.overlay != overlay);
         frame.geometry = geometry;
+        frame.outline = outline;
         frame.panel = panel;
         let name = if let Some(layout) = scene.layout.as_ref() {
             let Ok(name) = layout.name().try_into() else {
@@ -1656,6 +1672,126 @@ impl DashboardCache {
             cells,
             overlay: overlay_dirty,
         }
+    }
+
+    /// Prepares physical `buffer` for the immutable `scene` at `display` geometry.
+    /// Returns the full plan after applying its clear and header operations.
+    ///
+    /// An untracked frame uses the ordinary full-render formatter.
+    fn begin_draw<D>(
+        &mut self,
+        display: &mut D,
+        buffer: usize,
+        scene: &DashboardScene<'_>,
+    ) -> Redraw
+    where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let redraw = self.prepare_in(buffer, scene, configured_scene::target_geometry(display));
+        let header = self.frames.get(buffer).and_then(|frame| frame.header.as_ref());
+        redraw.begin_with_header(display, scene, header);
+        redraw
+    }
+
+    /// Paints dirty `cell` into `display` for the `scene` just prepared in
+    /// `frame`. Individual cell keys are borrowed only during this synchronous call.
+    ///
+    /// An absent key (including an untracked buffer) or fixed-grid scene keeps
+    /// the ordinary non-retained draw path.
+    fn draw_prepared_cell<D>(
+        display: &mut D,
+        frame: Option<&CachedFrame>,
+        scene: &DashboardScene<'_>,
+        cell: usize,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let Some(layout) = scene.layout.as_ref() else {
+            scene.draw_cell(display, cell);
+            return;
+        };
+        let prepared = frame
+            .and_then(|current| current.cells.get(cell))
+            .and_then(Option::as_ref)
+            .map(|key| {
+                configured_scene::WidgetContent {
+                    text: &key.text,
+                    quality: key.quality,
+                    warning: configured_scene::WidgetWarning {
+                        marker: key.warning_marker,
+                        blink: key.flags[1],
+                        unavailable: key.flags[2],
+                    },
+                }
+            });
+        configured_scene::draw_widget(display, scene, cell, layout, prepared);
+    }
+
+    /// Renders `scene` on the exclusive `display` for physical `buffer` 0 or 1
+    /// in its native geometry. An invalid index forces an untracked full redraw.
+    ///
+    /// Awaits `checkpoint` after the header stage (even if unchanged) and each
+    /// dirty cell. No formatted lane or clipped target is borrowed across a yield.
+    /// Dropping an in-progress draw invalidates that buffer. Discard its incomplete
+    /// pixels and retry before submission. Completion here covers only raster work.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::future::Future as _;
+    /// use core::pin::pin;
+    /// use core::task::{Context, Poll, Waker};
+    ///
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// use dashboard_core::dashboard::{DashboardCache, DashboardScene};
+    /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+    /// use dashboard_core::render::FpsMode;
+    /// use dashboard_core::vehicle_status::VehicleStatus;
+    /// use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
+    /// let snapshot = AcquisitionOwner::demo().snapshot();
+    /// let scene = DashboardScene {
+    ///     readings: None,
+    ///     layout: None,
+    ///     measurements: &snapshot,
+    ///     status: VehicleStatus::Demo,
+    ///     now_ms: 0,
+    ///     blink_on: false,
+    ///     boost_psi: false,
+    ///     fps_mode: FpsMode::Off,
+    ///     fps_instant: 0.0,
+    ///     fps_average: 0.0,
+    ///     backgrounds: [Rgb565::BLACK; 8],
+    ///     overlay: None,
+    /// };
+    /// let mut cache = DashboardCache::new();
+    /// let mut frame = FrameBuffer::new();
+    /// let mut target = St7789Renderer::new(&mut frame);
+    /// let pass = cache.draw_staged(&mut target, 0, &scene, async || {});
+    /// let result = pin!(pass).poll(&mut Context::from_waker(Waker::noop()));
+    /// assert_eq!(result, Poll::Ready(()), "no suspension in this fixture");
+    /// ```
+    #[inline]
+    pub async fn draw_staged<D, F>(
+        &mut self,
+        display: &mut D,
+        buffer: usize,
+        scene: &DashboardScene<'_>,
+        mut checkpoint: F,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+        F: AsyncFnMut(),
+    {
+        let redraw = self.begin_draw(display, buffer, scene);
+        let mut active = ActiveDraw {
+            frame: self.frames.get_mut(buffer),
+        };
+        checkpoint().await;
+        for cell in redraw.dirty_cells() {
+            Self::draw_prepared_cell(display, active.frame.as_deref(), scene, cell);
+            checkpoint().await;
+        }
+        redraw.finish(display, scene);
+        active.frame = None;
     }
 
     /// Prepares and executes this `scene` on `display` for physical `buffer`, using
@@ -1705,15 +1841,28 @@ impl DashboardCache {
     where
         D: DrawTarget<Color = Rgb565, Error = Infallible>,
     {
-        let redraw = self.prepare_in(buffer, scene, configured_scene::target_geometry(display));
-        redraw.begin(display, scene);
-        for cell in 0..8 {
-            if redraw.cells & (1 << cell) != 0 {
-                scene.draw_cell(display, cell);
-            }
+        let redraw = self.begin_draw(display, buffer, scene);
+        let frame = self.frames.get(buffer);
+        for cell in redraw.dirty_cells() {
+            Self::draw_prepared_cell(display, frame, scene, cell);
         }
         redraw.finish(display, scene);
         redraw
+    }
+}
+
+/// Cache metadata is published before painting, so a dropped future must revoke it.
+struct ActiveDraw<'cache> {
+    /// Unfinished frame metadata, absent on untracked draws and after the final overlay.
+    frame: Option<&'cache mut CachedFrame>,
+}
+
+impl Drop for ActiveDraw<'_> {
+    /// Invalidates only the unfinished render lease, never the other buffer's base.
+    fn drop(&mut self) {
+        if let Some(frame) = self.frame.as_deref_mut() {
+            *frame = CachedFrame::new();
+        }
     }
 }
 
@@ -1777,6 +1926,14 @@ impl Redraw {
         overlay: true,
     };
 
+    /// Returns dirty slots in paint order. Keep the suspended index and its
+    /// bounds byte-sized, matching the eight-bit damage mask.
+    fn dirty_cells(self) -> impl Iterator<Item = usize> {
+        (0_u8..8)
+            .filter(move |&slot| self.cells & (1 << slot) != 0)
+            .map(usize::from)
+    }
+
     /// Applies requested clear/header work to `display` for the same immutable
     /// `scene` used during preparation. Caller draws masked cells next.
     ///
@@ -1826,11 +1983,28 @@ impl Redraw {
     ) where
         D: DrawTarget<Color = Rgb565, Error = Infallible>,
     {
+        self.begin_with_header(display, scene, None);
+    }
+
+    /// Applies clear/header work on `display` for `scene`, borrowing the current
+    /// frame's matching `header` when available. External plans format on demand.
+    fn begin_with_header<D>(
+        self,
+        display: &mut D,
+        scene: &DashboardScene<'_>,
+        header: Option<&HeaderKey>,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
         if self.clear {
             let Ok(()) = display.clear(BLACK);
         }
         if self.header {
-            scene.draw_header(display);
+            if let Some(key) = header {
+                scene.formatted_header(display, &key.fps);
+            } else {
+                scene.draw_header(display);
+            }
         }
     }
 

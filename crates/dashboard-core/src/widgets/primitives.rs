@@ -26,7 +26,7 @@ use embedded_graphics::text::{Text, TextStyle};
 use num_traits::ToPrimitive as _;
 
 use super::cell_text;
-use crate::history::HistoryView;
+use crate::history::{BUCKETS, HistoryView};
 use crate::ui::CENTERED;
 use crate::ui::colors::readable_foreground;
 
@@ -328,8 +328,7 @@ pub fn draw_history_graph<D, F>(
         Text::with_text_style(&label, anchor, MonoTextStyle::new(&FONT_4X6, color_fn(0.0)), CENTERED).draw(display);
     if let Some(range) = bounds {
         let plot = Rectangle::new(origin, Size::new(width, height.strict_sub(7)));
-        let samples = (0..60).map(|index| history.point(index)?.1);
-        draw_graph_points(display, plot, 60, range, samples, color_fn);
+        draw_graph_points(display, plot, BUCKETS, range, history.values(), color_fn);
     }
 }
 
@@ -420,13 +419,38 @@ fn draw_graph_points<D, F>(
 /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
 pub(crate) fn outline_color_for_text(text_color: Rgb565) -> Rgb565 { readable_foreground(text_color) }
 
-#[cfg(feature = "simple-outline")]
+#[cfg(any(feature = "simple-outline", feature = "alloc"))]
 /// Two one-panel-pixel shadow offsets used by the reduced-cost outline feature.
-pub(crate) const VALUE_OUTLINE_OFFSETS: &[(i32, i32)] = &[(1, 1), (1, 0)];
-#[cfg(not(feature = "simple-outline"))]
+const SIMPLE: &[(i32, i32)] = &[(1, 1), (1, 0)];
+#[cfg(any(not(feature = "simple-outline"), feature = "alloc"))]
 /// Eight one-panel-pixel neighbors forming the full outline around each glyph.
-pub(crate) const VALUE_OUTLINE_OFFSETS: &[(i32, i32)] =
-    &[(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
+const DETAILED: &[(i32, i32)] = &[(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
+
+/// One frame's glyph outline. Firmware compiles only the selected variant.
+/// Studio can choose either at render time without changing configuration bytes.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::widgets::primitives::ValueOutline;
+/// let outline = ValueOutline::default();
+/// assert_eq!(
+///     outline,
+///     ValueOutline::default(),
+///     "build default remains stable"
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValueOutline {
+    /// Two shadow offsets.
+    #[cfg(any(feature = "simple-outline", feature = "alloc"))]
+    #[cfg_attr(feature = "simple-outline", default)]
+    Simple,
+    /// All eight adjacent offsets.
+    #[cfg(any(not(feature = "simple-outline"), feature = "alloc"))]
+    #[cfg_attr(not(feature = "simple-outline"), default)]
+    Detailed,
+}
 
 /// Draws `text` into `display` at `position` using bitmap `font`, foreground
 /// `text_color` and alignment/baseline `text_style`, first drawing contrasting
@@ -470,19 +494,49 @@ pub fn draw_value_with_outline<D>(
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
-    if !panel_bounds(Rectangle::new(position, Size::zero())) {
-        return;
-    }
-    let outline_color = outline_color_for_text(text_color);
-    let outline_char_style = MonoTextStyle::new(font, outline_color);
-    let main_char_style = MonoTextStyle::new(font, text_color);
+    ValueOutline::default().draw(display, text, position, font, text_color, text_style);
+}
 
-    for &(dx, dy) in VALUE_OUTLINE_OFFSETS {
-        let offset_pos = translated(position, dx, dy);
-        let Ok(_) = Text::with_text_style(text, offset_pos, outline_char_style, text_style).draw(display);
+impl ValueOutline {
+    /// Return the ordered panel-pixel offsets for this render selection.
+    pub(crate) const fn offsets(self) -> &'static [(i32, i32)] {
+        match self {
+            #[cfg(any(feature = "simple-outline", feature = "alloc"))]
+            Self::Simple => SIMPLE,
+            #[cfg(any(not(feature = "simple-outline"), feature = "alloc"))]
+            Self::Detailed => DETAILED,
+        }
     }
 
-    let Ok(_) = Text::with_text_style(text, position, main_char_style, text_style).draw(display);
+    /// Paint fitted `text` and its outline on clipped `display` at panel `position`.
+    /// Uses bitmap `font`, foreground `text_color` and `text_style` alignment.
+    /// Out-of-panel arithmetic is rejected before applying any offsets.
+    #[inline]
+    pub(crate) fn draw<D>(
+        self,
+        display: &mut D,
+        text: &str,
+        position: Point,
+        font: &MonoFont<'_>,
+        text_color: Rgb565,
+        text_style: TextStyle,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        if !panel_bounds(Rectangle::new(position, Size::zero())) {
+            return;
+        }
+        let outline_color = outline_color_for_text(text_color);
+        let outline_char_style = MonoTextStyle::new(font, outline_color);
+        let main_char_style = MonoTextStyle::new(font, text_color);
+
+        for &(dx, dy) in self.offsets() {
+            let offset_pos = translated(position, dx, dy);
+            let Ok(_) = Text::with_text_style(text, offset_pos, outline_char_style, text_style).draw(display);
+        }
+
+        let Ok(_) = Text::with_text_style(text, position, main_char_style, text_style).draw(display);
+    }
 }
 
 /// Return `origin` translated by signed pixel offsets `dx` and `dy`.

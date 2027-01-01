@@ -11,7 +11,7 @@ use embedded_graphics::text::Text;
 
 use crate::config::{COL_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::configured_scene::target_geometry;
-use crate::redraw::{FpsMode, format_fps};
+use crate::redraw::{FpsMode, FpsText, format_fps};
 use crate::samples::DataMode;
 use crate::ui::{CENTERED, GRAY, LABEL_STYLE_WHITE, LEFT_ALIGNED, RED, RIGHT_ALIGNED, TITLE_STYLE_WHITE, WHITE};
 use crate::vehicle_status::VehicleStatus;
@@ -167,17 +167,45 @@ pub fn draw_status_header<D>(
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
+    let fps = format_fps(fps_mode, fps_instant, fps_average);
+    draw_formatted_status_header(display, mode, status, &fps);
+}
+
+/// Paints the fixed-grid header on `display` with source `mode`, captured `status`
+/// and the exact preformatted `fps` label. An empty label hides the rate.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+/// use dashboard_core::render::{FpsMode, format_fps};
+/// use dashboard_core::samples::DataMode;
+/// use dashboard_core::vehicle_status::VehicleStatus;
+/// use dashboard_core::widgets::draw_formatted_status_header;
+/// let mut frame = FrameBuffer::new();
+/// let fps = format_fps(FpsMode::Average, f32::NAN, 42.);
+/// draw_formatted_status_header(
+///     &mut St7789Renderer::new(&mut frame),
+///     DataMode::Demo,
+///     VehicleStatus::Demo,
+///     &fps,
+/// );
+/// assert_eq!(frame.first_chunk::<2>(), Some(&[248, 0]), "red header");
+/// ```
+#[inline]
+pub fn draw_formatted_status_header<D>(
+    display: &mut D,
+    mode: DataMode,
+    status: VehicleStatus,
+    fps: &FpsText,
+) where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
     if target_geometry(display) == Geometry::Portrait {
         let Ok(()) = display.fill_solid(&Rectangle::new(Point::zero(), Size::new(240, 26)), RED);
         let tiny = MonoTextStyle::new(&FONT_4X6, WHITE);
         let Ok(_) = Text::new(status.label(), Point::new(4, 7), tiny).draw(display);
-        let Ok(_) = Text::with_text_style(
-            &format_fps(fps_mode, fps_instant, fps_average),
-            Point::new(235, 7),
-            tiny,
-            RIGHT_ALIGNED,
-        )
-        .draw(display);
+        let Ok(_) = Text::with_text_style(fps, Point::new(235, 7), tiny, RIGHT_ALIGNED).draw(display);
         let Ok(_) = Text::with_text_style(
             if mode == DataMode::Demo { "DEMO" } else { "VEHICLE" },
             Point::new(120, 22),
@@ -198,9 +226,8 @@ pub fn draw_status_header<D>(
     let Ok(_) = Text::with_text_style(title, HEADER_TITLE_POS, TITLE_STYLE_WHITE, CENTERED).draw(display);
     let Ok(_) = Text::with_text_style(status.label(), Point::new(4, 17), LABEL_STYLE_WHITE, LEFT_ALIGNED).draw(display);
 
-    if fps_mode.is_visible() {
-        let fps_str = format_fps(fps_mode, fps_instant, fps_average);
-        let Ok(_) = Text::with_text_style(&fps_str, HEADER_FPS_POS, LABEL_STYLE_WHITE, RIGHT_ALIGNED).draw(display);
+    if !fps.is_empty() {
+        let Ok(_) = Text::with_text_style(fps, HEADER_FPS_POS, LABEL_STYLE_WHITE, RIGHT_ALIGNED).draw(display);
     }
 }
 

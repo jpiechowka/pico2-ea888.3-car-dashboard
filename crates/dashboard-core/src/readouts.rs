@@ -548,8 +548,51 @@ impl PresentationState {
         now_ms: u64,
         boost_psi: bool,
     ) -> DisplayReadings<'epoch> {
-        self.update(config, snapshot, view, now_ms, boost_psi, false);
-        self.readings(config, snapshot)
+        self.update(
+            (config, view, Layout::new(config, view, false)),
+            snapshot,
+            now_ms,
+            boost_psi,
+            false,
+        )
+    }
+
+    /// Return readings like [`Self::prepare`] with the exact `layout` being drawn. Borrow the
+    /// snapshot at monotonic `now_ms`, applying `boost_psi` to follow-unit readouts.
+    /// The validated view and `snapshot` remain immutable until the readings expire.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// use dashboard_core::configured_scene::Layout;
+    /// use dashboard_core::presentation::PresentationState;
+    /// let snapshot = AcquisitionOwner::demo().snapshot();
+    /// if let Ok(config) = validate(default_config())
+    ///     && let Some(layout) = Layout::new(&config, 1, false)
+    /// {
+    ///     let mut state = PresentationState::new();
+    ///     let readings = state.prepare_layout(layout, &snapshot, 1, false);
+    ///     assert!(readings.widget(0).is_some(), "first slot");
+    /// }
+    /// ```
+    #[inline]
+    #[must_use = "use the prepared snapshot for rendering"]
+    pub fn prepare_layout<'epoch>(
+        &'epoch mut self,
+        layout: Layout<'epoch>,
+        snapshot: &'epoch DashboardSnapshot,
+        now_ms: u64,
+        boost_psi: bool,
+    ) -> DisplayReadings<'epoch> {
+        self.update(
+            (layout.configuration(), layout.id(), Some(layout)),
+            snapshot,
+            now_ms,
+            boost_psi,
+            false,
+        )
     }
 
     /// Appearance reconstructs its synthetic acquisition each frame. Its caller
@@ -584,11 +627,54 @@ impl PresentationState {
         now_ms: u64,
         boost_psi: bool,
     ) -> DisplayReadings<'epoch> {
-        self.update(config, snapshot, view, now_ms, boost_psi, true);
-        self.readings(config, snapshot)
+        self.update(
+            (config, view, Layout::new(config, view, false)),
+            snapshot,
+            now_ms,
+            boost_psi,
+            true,
+        )
     }
 
-    /// Prepares slots from `config` and canonical `snapshot` for `view` at monotonic
+    /// Return readings like [`Self::prepare_appearance`] with the exact `layout` being drawn. Borrow the
+    /// preview at monotonic `now_ms`, applying `boost_psi` to follow-unit readouts.
+    /// Only use with a synthetic `snapshot` and caller-managed continuity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::AcquisitionOwner;
+    /// use dashboard_core::configured_scene::Layout;
+    /// use dashboard_core::presentation::PresentationState;
+    /// let snapshot = AcquisitionOwner::demo().snapshot();
+    /// if let Ok(config) = validate(default_config())
+    ///     && let Some(layout) = Layout::new(&config, 1, false)
+    /// {
+    ///     let mut state = PresentationState::new();
+    ///     let readings = state.prepare_appearance_layout(layout, &snapshot, 1, false);
+    ///     assert!(readings.widget(0).is_some(), "first slot");
+    /// }
+    /// ```
+    #[inline]
+    #[must_use = "use the prepared preview for rendering"]
+    pub fn prepare_appearance_layout<'epoch>(
+        &'epoch mut self,
+        layout: Layout<'epoch>,
+        snapshot: &'epoch DashboardSnapshot,
+        now_ms: u64,
+        boost_psi: bool,
+    ) -> DisplayReadings<'epoch> {
+        self.update(
+            (layout.configuration(), layout.id(), Some(layout)),
+            snapshot,
+            now_ms,
+            boost_psi,
+            true,
+        )
+    }
+
+    /// Return readings for `selection` (owner, view ID, optional projection) and `snapshot` at monotonic
     /// `now_ms`, retaining `boost_psi` for unit resolution. `appearance` permits
     /// reconstructed synthetic run identities; normal mode resets on run replacement.
     /// Missing cache/run proof, view/reset/mode change or reversed time clears filters;
@@ -596,15 +682,15 @@ impl PresentationState {
     ///
     /// A source change must discard the previous filtered value. See
     /// [`identity_exhaustion_and_source_changes_cannot_reuse_filtered_value`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/presentation.rs).
-    fn update(
-        &mut self,
-        config: &ValidatedConfig,
-        snapshot: &DashboardSnapshot,
-        view: u8,
+    fn update<'epoch>(
+        &'epoch mut self,
+        selection: (&'epoch ValidatedConfig, u8, Option<Layout<'epoch>>),
+        snapshot: &'epoch DashboardSnapshot,
         now_ms: u64,
         boost_psi: bool,
         appearance: bool,
-    ) {
+    ) -> DisplayReadings<'epoch> {
+        let (config, view, layout) = selection;
         let run = snapshot.warning_run_id();
         let sources = snapshot.metadata().map(|meta| meta.source);
         if self.config != config.cache_identity()
@@ -625,13 +711,13 @@ impl PresentationState {
         self.now_ms = now_ms;
         self.boost_psi = boost_psi;
         self.appearance = appearance;
-        let Some(layout) = Layout::new(config, view, false) else {
+        let Some(projected) = layout else {
             self.cells = [SmoothState::EMPTY; 8];
             self.sources = sources;
-            return;
+            return self.readings(None, snapshot);
         };
         for (cell, filter) in self.cells.iter_mut().enumerate() {
-            let Some(widget) = layout.widget(cell) else {
+            let Some(widget) = projected.widget(cell) else {
                 *filter = SmoothState::EMPTY;
                 continue;
             };
@@ -651,23 +737,24 @@ impl PresentationState {
             );
         }
         self.sources = sources;
+        self.readings(layout, snapshot)
     }
 
     /// Immutable projection of the already prepared epoch. Repeated key/draw
     /// access cannot advance time, update targets, or copy acquisition storage.
-    /// Returns references to this prepared state, matching `config` layout and
-    /// `snapshot`; callers must supply the pair just used by update.
+    /// Return references to this state, the matching `layout` (absent for
+    /// unknown views) and the `snapshot` used for this update.
     ///
     /// Repeated text and gauge requests reuse one prepared value. See
     /// [`prepared_text_gauge_and_retained_keys_share_one_filter_epoch`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/presentation.rs).
-    fn readings<'epoch>(
+    const fn readings<'epoch>(
         &'epoch self,
-        config: &'epoch ValidatedConfig,
+        layout: Option<Layout<'epoch>>,
         snapshot: &'epoch DashboardSnapshot,
     ) -> DisplayReadings<'epoch> {
         DisplayReadings {
             state: self,
-            layout: self.view.and_then(|view| Layout::new(config, view, false)),
+            layout,
             snapshot,
             #[cfg(feature = "alloc")]
             rule_state: true,

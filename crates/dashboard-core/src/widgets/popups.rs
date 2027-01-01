@@ -56,11 +56,18 @@ fn panel<D>(
         size.width.strict_div(2).cast_signed().strict_neg(),
         size.height.strict_div(2).cast_signed().strict_neg(),
     );
-    let outer = Rectangle::new(
-        translated(origin, -3, -3),
-        Size::new(size.width.strict_add(6), size.height.strict_add(6)),
-    );
-    let Ok(()) = display.fill_solid(&outer, border);
+    // The full-width strips own all four corners. Side strips stop at the
+    // interior's first and last rows, so every opaque pixel is written once.
+    let horizontal = Size::new(size.width.strict_add(6), 3);
+    let vertical = Size::new(3, size.height);
+    for strip in [
+        Rectangle::new(translated(origin, -3, -3), horizontal),
+        Rectangle::new(translated(origin, -3, size.height.cast_signed()), horizontal),
+        Rectangle::new(translated(origin, -3, 0), vertical),
+        Rectangle::new(translated(origin, size.width.cast_signed(), 0), vertical),
+    ] {
+        let Ok(()) = display.fill_solid(&strip, border);
+    }
     let Ok(()) = display.fill_solid(&Rectangle::new(origin, size), fill);
 }
 

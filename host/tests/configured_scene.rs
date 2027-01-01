@@ -36,6 +36,252 @@ mod tests {
     use super::checks::{Checked as _, check, check_eq};
     use super::redraw;
 
+    /// Returns a mixed gauge, numeric and four-cylinder fixture in `orientation`
+    /// with `decimals` fractional digits for the boost readout.
+    ///
+    /// # Errors
+    /// Returns a missing default widget, exhausted placement or validation error.
+    fn staged_configuration(
+        orientation: Orientation,
+        decimals: u8,
+    ) -> Result<ValidatedConfig, String> {
+        let mut raw = default_config();
+        raw.orientation = orientation;
+        raw.widgets.truncate(2);
+        let boost = raw.widgets.first_mut().checked()?;
+        boost.gauge.kind = GaugeKind::Circular;
+        boost.display.decimals = decimals;
+        raw.widgets
+            .push(default_ignition_widget(
+                3,
+                1,
+                Placement {
+                    column: 0,
+                    row: 1,
+                    span: Span::TwoByOne,
+                },
+            ))
+            .checked()?;
+        validate(raw).checked()
+    }
+
+    /// Every retained header and dirty widget checkpoint uses one coherent set of
+    /// readings, including signed zero, unavailability, stale samples and recovery.
+    ///
+    /// # Errors
+    /// Returns an error on an admission, visible pixel, activation count or invalid-buffer mismatch.
+    #[test]
+    fn staged_header_and_cell_pixels_follow_fresh_full_render() -> Result<(), String> {
+        use dashboard_host_validation::presentation::PresentationState;
+        use embassy_futures::{block_on, yield_now};
+        let mut frames = [AlignedFrame::boxed(), AlignedFrame::boxed()];
+        let mut reference = AlignedFrame::boxed();
+        for (decimals, orientation) in (0_u8..).zip(Orientation::ALL) {
+            let config = staged_configuration(orientation, decimals)?;
+            let geometry = orientation.geometry();
+            let mut model = AcquisitionModel::demo_configured(&config);
+            let mut presentation = PresentationState::new();
+            let mut cache = DashboardCache::new();
+            for (now, value, fps) in [
+                (0, None, f32::NAN),
+                (100, Some(-0.0), -0.0),
+                (101, Some(0.0), 0.0),
+                (200, Some(-0.005), f32::INFINITY),
+                (300, Some(1.25), 9999.0),
+                (301, None, 10_000.0),
+                (10_000, None, -1.0),
+                (10_100, Some(2.0), 60.5),
+            ] {
+                if let Some(reading) = value {
+                    check!(model.ingest_batch([reading, 90., 95., 80., 30., 700., 13., 1.], now));
+                    check!(model.ingest_ignition_demo([-2.125, -0.0, -0.0001, 0.0], now));
+                }
+                let snapshot = model.snapshot();
+                let prepared = presentation.prepare(&config, &snapshot, 1, now, false);
+                for readings in [None, Some(&prepared)] {
+                    let scene = DashboardScene {
+                        readings,
+                        layout: Layout::new(&config, 1, now == 301),
+                        measurements: &snapshot,
+                        now_ms: now,
+                        status: VehicleStatus::Demo,
+                        blink_on: now == 300,
+                        boost_psi: false,
+                        fps_mode: FpsMode::Combined,
+                        fps_instant: fps,
+                        fps_average: 58.2,
+                        backgrounds: [colors::BLACK; 8],
+                        overlay: (now == 300).then_some(Overlay::Reset),
+                    };
+                    scene.draw_full(&mut St7789Renderer::with_geometry(&mut reference.0, geometry));
+                    for (buffer, frame) in frames.iter_mut().enumerate() {
+                        let mut target = St7789Renderer::with_geometry(&mut frame.0, geometry);
+                        let mut yields = 0_usize;
+                        block_on(cache.draw_staged(&mut target, buffer, &scene, async || {
+                            yields = yields.strict_add(1);
+                            yield_now().await;
+                        }));
+                        if now == 0 && readings.is_none() {
+                            check_eq!(yields, 4, "header and three widgets");
+                        } else if readings.is_some() {
+                            check_eq!(yields, 1, "same data, one header checkpoint");
+                        } else {
+                            check!((1..=4).contains(&yields), "header plus at most three occupied slots");
+                        }
+                        check!(frame.0 == reference.0, "{orientation:?} {now}ms buffer {buffer}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Cancel independently at every possible suspension, including after the last
+    /// cell but before the popup. A fresh retry must repaint a poisoned page in full.
+    ///
+    /// # Errors
+    /// Returns an error if cancellation consumes the prepared identity, if retry
+    /// omits the foreground, or if an untracked buffer borrows another frame's keys.
+    #[test]
+    fn cancelled_staged_draw_invalidates_only_its_own_frame() -> Result<(), String> {
+        use core::future::{Future as _, pending};
+        use core::mem::size_of_val;
+        use core::pin::pin;
+        use core::task::{Context, Poll, Waker};
+
+        use embassy_futures::block_on;
+        let mut frame = AlignedFrame::boxed();
+        let mut reference = AlignedFrame::boxed();
+        let mut untouched = AlignedFrame::boxed();
+        for orientation in Orientation::ALL {
+            let config = staged_configuration(orientation, 2)?;
+            let geometry = orientation.geometry();
+            let snapshot = AcquisitionModel::demo_configured(&config).snapshot();
+            let scene = DashboardScene {
+                readings: None,
+                layout: Layout::new(&config, 1, false),
+                measurements: &snapshot,
+                now_ms: 0,
+                status: VehicleStatus::Demo,
+                blink_on: false,
+                boost_psi: false,
+                fps_mode: FpsMode::Instant,
+                fps_instant: f32::NAN,
+                fps_average: f32::NAN,
+                backgrounds: [colors::BLACK; 8],
+                overlay: Some(Overlay::BoostUnit(false)),
+            };
+            scene.draw_full(&mut St7789Renderer::with_geometry(&mut reference.0, geometry));
+            let mut cache = DashboardCache::new();
+            let mut other = St7789Renderer::with_geometry(&mut untouched.0, geometry);
+            block_on(cache.draw_staged(&mut other, 1, &scene, async || {}));
+            for stop in 1_usize..=4 {
+                cache.invalidate(0);
+                let mut count = 0_usize;
+                {
+                    let mut target = St7789Renderer::with_geometry(&mut frame.0, geometry);
+                    let draw = cache.draw_staged(&mut target, 0, &scene, async || {
+                        count = count.strict_add(1);
+                        if count == stop {
+                            pending::<()>().await;
+                        }
+                    });
+                    check!(
+                        size_of_val(&draw) < size_of::<CellText>(),
+                        "the staged future must not carry even one duplicated cell: {} bytes",
+                        size_of_val(&draw)
+                    );
+                    check_eq!(pin!(draw).poll(&mut Context::from_waker(Waker::noop())), Poll::Pending);
+                }
+                check_eq!(count, stop);
+                frame.0.fill(0xB6);
+                let mut target = St7789Renderer::with_geometry(&mut frame.0, geometry);
+                block_on(cache.draw_staged(&mut target, 0, &scene, async || {}));
+                check!(frame.0 == reference.0, "{orientation:?} cancellation at {stop}");
+                check_eq!(cache.prepare_in(1, &scene, geometry).cells, 0);
+            }
+            frame.0.fill(0x51);
+            let mut invalid = St7789Renderer::with_geometry(&mut frame.0, geometry);
+            block_on(cache.draw_staged(&mut invalid, usize::MAX, &scene, async || {}));
+            check!(frame.0 == reference.0, "untracked buffer {orientation:?}");
+        }
+        Ok(())
+    }
+
+    /// External damage clips remain authoritative over the widget gutter,
+    /// border, text, history and gauge primitives for every admitted span.
+    ///
+    /// # Errors
+    /// Returns an error if any pixel differs from the same clipped full widget crop.
+    #[test]
+    fn configured_content_respects_nested_external_clips() -> Result<(), String> {
+        use embedded_graphics::prelude::*;
+        use embedded_graphics::primitives::Rectangle;
+        let mut complete = AlignedFrame::boxed();
+        let mut clipped = AlignedFrame::boxed();
+        for kind in GaugeKind::ALL {
+            for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
+                let mut raw = default_config();
+                raw.widgets.truncate(1);
+                let widget = raw.widgets.first_mut().checked()?;
+                widget.placement.span = span;
+                widget.gauge.kind = kind;
+                let config = validate(raw).checked()?;
+                let mut model = AcquisitionModel::demo_configured(&config);
+                check!(model.ingest_batch([-1.0; 8], 0));
+                check!(model.ingest_batch([1.0; 8], 2000));
+                let snapshot = model.snapshot();
+                let scene = DashboardScene {
+                    readings: None,
+                    layout: Layout::new(&config, 1, false),
+                    measurements: &snapshot,
+                    now_ms: 2000,
+                    status: VehicleStatus::Demo,
+                    blink_on: false,
+                    boost_psi: false,
+                    fps_mode: FpsMode::Off,
+                    fps_instant: 0.,
+                    fps_average: 0.,
+                    backgrounds: [colors::BLACK; 8],
+                    overlay: None,
+                };
+                complete.0.fill(0x5C);
+                scene.draw_cell(&mut St7789Renderer::new(&mut complete.0), 0);
+                let limits = Rectangle::new(Point::new(0, 27), Size::new(152, 187));
+                for window in [
+                    Rectangle::new(Point::new(1, 21), Size::new(40, 100)),
+                    Rectangle::new(Point::new(42, 30), Size::new(180, 218)),
+                    Rectangle::new(Point::new(0, 27), Size::new(79, 1)),
+                    Rectangle::new(Point::new(90, 2), Size::new(16, 5)),
+                ] {
+                    clipped.0.fill(0x5C);
+                    let mut display = St7789Renderer::new(&mut clipped.0);
+                    scene.draw_cell(&mut display.clipped(&limits).clipped(&window), 0);
+                    let visible = limits.intersection(&window);
+                    for (row, old) in complete.0.as_chunks::<640>().0.iter().enumerate() {
+                        let start = row.strict_mul(640);
+                        let observed = clipped.0.get(start..start.strict_add(640)).checked()?;
+                        let y = i32::try_from(row).checked()?;
+                        if !visible.rows().contains(&y) {
+                            check!(observed.iter().all(|byte| *byte == 0x5C));
+                            continue;
+                        }
+                        let left = usize::try_from(visible.columns().start).checked()?.strict_mul(2);
+                        let right = usize::try_from(visible.columns().end).checked()?.strict_mul(2);
+                        check_eq!(
+                            observed.get(left..right),
+                            old.get(left..right),
+                            "{kind:?} {span:?} row {row}"
+                        );
+                        check!(observed.get(..left).checked()?.iter().all(|byte| *byte == 0x5C));
+                        check!(observed.get(right..).checked()?.iter().all(|byte| *byte == 0x5C));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Config-fault transitions preserve mode/title/FPS lanes and repaint both headers against independent glyph
     /// positions.
     ///

@@ -353,7 +353,7 @@ impl<'page> DebugPage<'page> {
         Self { data, map }
     }
 
-    /// Host/browser convenience; firmware uses `draw_line` and cooperative yields.
+    /// Host/browser convenience. Firmware uses `draw_fresh_row` and cooperative yields.
     /// Clears native geometry on `display` then draws all 32 rows.
     /// No measurement acquisition or physical transfer occurs here.
     ///
@@ -388,8 +388,43 @@ impl<'page> DebugPage<'page> {
                 Size::new(u32::from(geometry.width()), u32::from(geometry.height())),
             ))
             .clear(BLACK);
-        for line in DebugLine::ALL {
-            self.draw_line(display, line);
+        for index in 0..DebugLine::ALL.len() {
+            self.draw_fresh_row(display, index);
+        }
+    }
+
+    /// Draws zero-based `index` in [`DebugLine::ALL`] on a freshly cleared black `display`.
+    /// Rows are disjoint, and the target borrow ends before the next firmware yield.
+    /// Invalid indices do nothing. Use [`Self::draw_line`] to replace an existing row.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::ControlMap;
+    /// use dashboard_core::debug_view::{DebugData, DebugLine, DebugPage};
+    /// use dashboard_core::display::{FrameBuffer, St7789Renderer};
+    /// let map = ControlMap::default();
+    /// let data = DebugData::default();
+    /// let page = DebugPage::new(&data, &map);
+    /// let mut frame = FrameBuffer::new();
+    /// for index in 0..DebugLine::ALL.len() {
+    ///     page.draw_fresh_row(&mut St7789Renderer::new(&mut frame), index);
+    /// }
+    /// assert!(
+    ///     frame.as_chunks::<2>().0.contains(&[7, 224]),
+    ///     "green headings"
+    /// );
+    /// ```
+    #[inline]
+    pub fn draw_fresh_row<D>(
+        &self,
+        display: &mut D,
+        index: usize,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        if let Some(&line) = DebugLine::ALL.get(index) {
+            self.paint_line(display, line, Some(index));
         }
     }
 
@@ -430,9 +465,26 @@ impl<'page> DebugPage<'page> {
     ) where
         D: DrawTarget<Color = Rgb565, Error = Infallible>,
     {
+        self.paint_line(display, line, None);
+    }
+
+    /// Formats and paints the captured `line` into its clipped row on `display`.
+    /// `fresh_index` is the known order on an empty page. Absence requests a
+    /// standalone replacement, which must erase stale ink before drawing.
+    fn paint_line<D>(
+        &self,
+        display: &mut D,
+        line: DebugLine,
+        fresh_index: Option<usize>,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
         let portrait = target_geometry(display) == Geometry::Portrait;
         let (left, baseline, width) = if portrait {
-            let Some((index, _)) = (0_i32..).zip(DebugLine::ALL).find(|&(_, candidate)| candidate == line) else {
+            let Some(index) = fresh_index
+                .or_else(|| DebugLine::ALL.iter().position(|&candidate| candidate == line))
+                .and_then(|ordinal| i32::try_from(ordinal).ok())
+            else {
                 return;
             };
             (4_i32, 9_i32.strict_add(index.strict_mul(9)), 232)
@@ -444,12 +496,14 @@ impl<'page> DebugPage<'page> {
         };
         let mut text = LineText::new(glyphs);
         self.format_line(line, &mut text);
-        let color = self.color(line);
-        if portrait {
-            draw_compact_row(display, left, baseline, width, &text.value, color);
-        } else {
-            draw_row(display, left, baseline, width, &text.value, color);
-        }
+        draw_row(
+            display,
+            (left, baseline, width),
+            &text.value,
+            self.color(line),
+            portrait,
+            fresh_index.is_none(),
+        );
     }
 
     /// Return the RGB565 ink for `line`. Both work rows turn yellow only at
@@ -621,26 +675,35 @@ impl<'page> DebugPage<'page> {
 
 /// Also used for the separate Logs hint row; coordinates remain absolute.
 ///
-/// Clears a 10-pixel row on `display` and draws `text` in `color` at bounded panel
-/// `x`, baseline `y`, clipped to `width` pixels. Caller supplies sanitized/fitting
-/// text and representable coordinates; the pixel target is infallible.
+/// Draws `text` in `color` on `display` at `position` (left, baseline, width in pixels).
+/// `portrait` selects a seven-pixel compact row instead of ten. `erase` replaces
+/// old ink with black first. The caller supplies sanitized text and representable
+/// panel coordinates. Writes stay clipped to the reserved row and are infallible.
 ///
 /// Long lines stay inside the admitted landscape column. See
 /// [`every_operation_clips_maximum_values_to_row_column_panel_and_actual_target`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/debug_view.rs).
 pub(crate) fn draw_row<D>(
     display: &mut D,
-    x: i32,
-    y: i32,
-    width: u32,
+    position: (i32, i32, u32),
     text: &str,
     color: Rgb565,
+    portrait: bool,
+    erase: bool,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
-    let bounds = Rectangle::new(Point::new(x, y.strict_sub(7)), Size::new(width, 10));
+    let (left, baseline, width) = position;
+    let (ascent, height, font) = if portrait {
+        (5_i32, 7, &FONT_4X6)
+    } else {
+        (7_i32, 10, LABEL_FONT)
+    };
+    let bounds = Rectangle::new(Point::new(left, baseline.strict_sub(ascent)), Size::new(width, height));
     let mut row = display.clipped(&bounds);
-    let Ok(()) = row.clear(BLACK);
-    let Ok(_) = Text::new(text, Point::new(x, y), MonoTextStyle::new(LABEL_FONT, color)).draw(&mut row);
+    if erase {
+        let Ok(()) = row.clear(BLACK);
+    }
+    let Ok(_) = Text::new(text, Point::new(left, baseline), MonoTextStyle::new(font, color)).draw(&mut row);
 }
 
 /// Formats a bounded sanitized prefix without scanning the rest of a long label.
@@ -872,29 +935,6 @@ fn util(
     value: Option<u32>,
 ) {
     text.append(format_args!("{label}: {}", work_text(value)));
-}
-
-/// Clears a seven-pixel row on `display`, then draws `text` in `color` with 4x6
-/// glyphs at bounded panel `x`, baseline `y`, clipped to `width` pixels.
-///
-/// Caller supplies sanitized text/representable coordinates; the pixel target is infallible.
-///
-/// In portrait all 32 rows must remain visible. See
-/// [`portrait_debug_keeps_every_cooperative_row_visible`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/orientation_render.rs).
-pub(crate) fn draw_compact_row<D>(
-    display: &mut D,
-    x: i32,
-    y: i32,
-    width: u32,
-    text: &str,
-    color: Rgb565,
-) where
-    D: DrawTarget<Color = Rgb565, Error = Infallible>,
-{
-    let bounds = Rectangle::new(Point::new(x, y.strict_sub(5)), Size::new(width, 7));
-    let mut row = display.clipped(&bounds);
-    let Ok(()) = row.clear(BLACK);
-    let Ok(_) = Text::new(text, Point::new(x, y), MonoTextStyle::new(&FONT_4X6, color)).draw(&mut row);
 }
 
 /// Write `label`, `configured` and `requested` values in that order into `text`

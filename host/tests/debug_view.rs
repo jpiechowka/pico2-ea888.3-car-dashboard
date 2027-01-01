@@ -20,7 +20,7 @@ mod tests {
     //! Independent Debug pixel oracles, unavailable-data semantics and per-row clipping.
     use core::convert::Infallible;
 
-    use dashboard_config::ControlMap;
+    use dashboard_config::{ControlMap, Geometry};
     use dashboard_host_validation::AlignedFrame;
     use dashboard_host_validation::backlight::Brightness;
     use dashboard_host_validation::colors::*;
@@ -380,6 +380,68 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    /// Validate every fresh row against independent bounds and its standalone
+    /// replacement, including an empty fault row and fully populated observations.
+    ///
+    /// # Errors
+    /// Returns the first changed row, escaped pixel, missing clear or invalid ordinal write.
+    #[test]
+    fn fresh_ordinal_walk_keeps_all_debug_lanes_and_omits_only_row_erasure() -> Result<(), String> {
+        let map = ControlMap::default();
+        let mut fresh = AlignedFrame::boxed();
+        let mut replacement = AlignedFrame::boxed();
+        for geometry in [Geometry::Portrait, Geometry::Landscape] {
+            let target = Rectangle::new(
+                Point::zero(),
+                Size::new(geometry.width().into(), geometry.height().into()),
+            );
+            for data in [DebugData::default(), measured()?] {
+                let page = DebugPage::new(&data, &map);
+                for (index, line) in DebugLine::ALL.into_iter().enumerate() {
+                    let allowed = match geometry {
+                        Geometry::Landscape => bounds(line),
+                        Geometry::Portrait => {
+                            Rectangle::new(
+                                Point::new(4, i32::try_from(index).checked()?.strict_mul(9).strict_add(4)),
+                                Size::new(232, 7),
+                            )
+                        }
+                    };
+                    let mut guard = Guard {
+                        target,
+                        allowed,
+                        pixels: 0,
+                        escaped: None,
+                    };
+                    page.draw_fresh_row(&mut guard, index);
+                    check_eq!(guard.escaped, None, "{geometry:?} fresh {line:?}");
+                    let ink = guard.pixels;
+                    guard.pixels = 0;
+                    page.draw_line(&mut guard, line);
+                    check_eq!(guard.escaped, None, "{geometry:?} replacement {line:?}");
+                    let erased = usize::try_from(allowed.size.width.strict_mul(allowed.size.height)).checked()?;
+                    check_eq!(guard.pixels, ink.strict_add(erased), "{geometry:?} {line:?}");
+                    fresh.0.fill(0);
+                    replacement.0.fill(0);
+                    page.draw_fresh_row(&mut St7789Renderer::with_geometry(&mut fresh.0, geometry), index);
+                    page.draw_line(&mut St7789Renderer::with_geometry(&mut replacement.0, geometry), line);
+                    check!(fresh.0 == replacement.0, "{geometry:?} {line:?}");
+                }
+                let mut invalid = Guard {
+                    target,
+                    allowed: target,
+                    pixels: 0,
+                    escaped: None,
+                };
+                for index in [DebugLine::ALL.len(), usize::MAX] {
+                    page.draw_fresh_row(&mut invalid, index);
+                }
+                check_eq!(invalid.pixels, 0);
+            }
+        }
+        Ok(())
     }
 
     /// Maximal numbers/labels cannot escape each row, column, panel or translated actual target bounds.

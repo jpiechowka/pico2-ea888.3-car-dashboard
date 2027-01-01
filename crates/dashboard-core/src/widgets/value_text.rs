@@ -23,9 +23,8 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Baseline, Text, TextStyleBuilder};
 
-use super::primitives::{panel_bounds, translated};
+use super::primitives::{ValueOutline, outline_color_for_text, panel_bounds, translated};
 use crate::ui::{LABEL_FONT, VALUE_FONT, VALUE_FONT_MEDIUM};
-use crate::widgets::primitives::{VALUE_OUTLINE_OFFSETS, draw_value_with_outline, outline_color_for_text};
 
 #[derive(Clone, Copy, Debug)]
 /// Complete ASCII value layout including integer enlargement and physical outline margin.
@@ -154,11 +153,7 @@ pub fn draw_fitted_value<D>(
 where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
-    let Some(value) = fitted_lane(text, lane, max_scale) else {
-        return 0;
-    };
-    paint_value(display, text, lane, value, color);
-    value.size.height
+    ValueRun::new(text, ValueOutline::default()).draw(display, lane, max_scale, color)
 }
 
 /// Paint `text` in `color` onto `display` when a whole value fits `lane` up to
@@ -176,7 +171,64 @@ pub(crate) fn draw_fixed_value<D>(
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
     if let Some(value) = fitted_lane(text, lane, max_scale) {
-        paint_value(display, text, lane, value, color);
+        paint_value(display, text, lane, value, color, ValueOutline::default());
+    }
+}
+
+/// One complete primary text lane with the scene's selected physical outline.
+#[derive(Clone, Copy)]
+pub(crate) struct ValueRun<'text> {
+    /// Full text, validated before drawing without truncation.
+    text: &'text str,
+    /// Selected offsets. Both modes reserve one panel pixel at each edge.
+    outline: ValueOutline,
+}
+
+impl<'text> ValueRun<'text> {
+    /// Returns a borrowed primary `text` run with the selected `outline`.
+    pub(crate) const fn new(
+        text: &'text str,
+        outline: ValueOutline,
+    ) -> Self {
+        Self { text, outline }
+    }
+
+    /// Fits once in pixel `lane` with integer `max_scale` capped at three and paints into
+    /// `display` in `color`. Returns occupied height including outline, or zero when rejected.
+    pub(crate) fn draw<D>(
+        self,
+        display: &mut D,
+        lane: Rectangle,
+        max_scale: u32,
+        color: Rgb565,
+    ) -> u32
+    where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        let Some(value) = fitted_lane(self.text, lane, max_scale) else {
+            return 0;
+        };
+        paint_value(display, self.text, lane, value, color, self.outline);
+        value.size.height
+    }
+
+    /// Paints the complete number into `display` in `color`, or a complete FIT! if it fails.
+    /// The fixed pixel `lane` and integer `max_scale` (capped at three) also bound the fallback.
+    /// If neither fits, or the lane is outside panel arithmetic limits, draws nothing.
+    pub(crate) fn draw_or_error<D>(
+        self,
+        display: &mut D,
+        lane: Rectangle,
+        max_scale: u32,
+        color: Rgb565,
+    ) where
+        D: DrawTarget<Color = Rgb565, Error = Infallible>,
+    {
+        if self.draw(display, lane, max_scale, color) == 0
+            && let Some(value) = fitted_lane("FIT!", lane, max_scale)
+        {
+            paint_value(display, "FIT!", lane, value, color, self.outline);
+        }
     }
 }
 
@@ -197,7 +249,8 @@ fn fitted_lane(
     fit_value(text, lane.size, max_scale)
 }
 
-/// Paint the pre-fitted `value` layout for `text` inside `lane` on `display` using `color`.
+/// Paint the pre-fitted `value` layout for `text` inside `lane` on `display` using `color`
+/// and the same physical `outline` offsets for compact and enlarged glyphs.
 ///
 /// The 156 by 64 lane fits 1.7 with a one-pixel outline. See
 /// [`enlarged_glyphs_match_independent_expansion_and_one_pixel_outline`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/value_text.rs).
@@ -207,6 +260,7 @@ fn paint_value<D>(
     lane: Rectangle,
     value: ValueFont,
     color: Rgb565,
+    outline: ValueOutline,
 ) where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
@@ -229,11 +283,11 @@ fn paint_value<D>(
         // Fitting proves the complete unscaled glyph + outline stays in its
         // lane. Keep the existing widget/panel clipping, without adding another
         // per-pixel adapter to the compact hot path.
-        draw_value_with_outline(display, text, position, value.font, color, style);
+        outline.draw(display, text, position, value.font, color, style);
         return;
     }
     let mut clipped = display.clipped(&lane);
-    for &(dx, dy) in VALUE_OUTLINE_OFFSETS {
+    for &(dx, dy) in outline.offsets() {
         let mut target = Enlarged {
             display: &mut clipped,
             position: translated(position, dx, dy),

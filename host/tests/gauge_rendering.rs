@@ -16,11 +16,13 @@
 #[path = "../../crates/dashboard-config/tests/support/checks.rs"]
 pub mod checks;
 #[cfg(test)]
+#[path = "redraw/paint.rs"]
+pub mod paint;
+#[cfg(test)]
 pub mod redraw;
 #[cfg(test)]
 mod tests {
     //! Gauge pixel geometry, visible cache identity, raw peak/reference decorations and bounded widget ownership.
-    use core::convert::Infallible;
     use std::{env, fs, path};
 
     use dashboard_host_validation::acquisition::{AcquisitionModel, DashboardSnapshot};
@@ -34,7 +36,59 @@ mod tests {
     use embedded_graphics::pixelcolor::raw::RawU16;
 
     use super::checks::{Checked as _, check, check_eq};
+    use super::paint::PaintLog;
     use super::redraw;
+
+    /// Invalid, non-ASCII and oversized primary values must render the same complete
+    /// fallback glyphs as a literal FIT! in the gauge's own lane.
+    ///
+    /// # Errors
+    /// Returns an error on truncation or a different fallback at a size boundary.
+    #[test]
+    fn gauge_value_fallback_uses_its_own_lane_at_scale_transitions() -> Result<(), String> {
+        use dashboard_host_validation::widgets::gauge::{Reading, draw};
+        use embedded_graphics::prelude::{Point, Size};
+        use embedded_graphics::primitives::Rectangle;
+        let mut reference = AlignedFrame::boxed();
+        let mut actual = AlignedFrame::boxed();
+        for size in [
+            Size::new(20, 28),
+            Size::new(76, 80),
+            Size::new(116, 59),
+            Size::new(116, 60),
+            Size::new(156, 99),
+            Size::new(156, 100),
+            Size::new(236, 139),
+        ] {
+            let render = |frame: &mut AlignedFrame, text| {
+                frame.0.fill(0x55);
+                draw(
+                    &mut St7789Renderer::new(&mut frame.0),
+                    GaugeKind::Horizontal,
+                    Rectangle::new(Point::new(2, 29), size),
+                    Reading {
+                        min: -1.,
+                        max: 3.,
+                        value: None,
+                        peak: None,
+                    },
+                    text,
+                    false,
+                    (colors::WHITE, colors::RED, colors::GRAY, colors::YELLOW),
+                );
+            };
+            render(&mut reference, "FIT!");
+            check!(
+                reference.0.as_chunks::<2>().0.contains(&[255, 255]),
+                "fallback missing {size:?}"
+            );
+            for value in ["", "12345678901234567", "12\n3", "\u{2212}0"] {
+                render(&mut actual, value);
+                check!(actual.0 == reference.0, "fallback {size:?} for {value:?}");
+            }
+        }
+        Ok(())
+    }
 
     /// Prepared subpixel motion with identical text/decoration pixels leaves both physical buffers clean for every
     /// graphical gauge.
@@ -449,45 +503,6 @@ mod tests {
         use embedded_graphics::prelude::*;
         use embedded_graphics::primitives::Rectangle;
 
-        /// Drawing proxy recording solid fills while forwarding all pixels to the real renderer.
-        struct Tracked<'frame> {
-            /// Borrowed framebuffer renderer with actual clipping/storage behavior.
-            renderer: St7789Renderer<'frame>,
-            /// Ordered solid-fill area/color calls before renderer clipping.
-            fills: Vec<(Rectangle, Rgb565)>,
-        }
-        impl OriginDimensions for Tracked<'_> {
-            /// Returns the wrapped renderer's logical pixel dimensions.
-            fn size(&self) -> Size { self.renderer.size() }
-        }
-        impl DrawTarget for Tracked<'_> {
-            /// Native RGB565 drawing color.
-            type Color = Rgb565;
-            /// Framebuffer drawing has no recoverable error.
-            type Error = Infallible;
-
-            /// Forwards `pixels` without adding fill records; returns the infallible renderer result.
-            fn draw_iter<I>(
-                &mut self,
-                pixels: I,
-            ) -> Result<(), Self::Error>
-            where
-                I: IntoIterator<Item = Pixel<Rgb565>>,
-            {
-                self.renderer.draw_iter(pixels)
-            }
-
-            /// Records `area`/`color`, then paints through real clipping; returns the infallible renderer result.
-            fn fill_solid(
-                &mut self,
-                area: &Rectangle,
-                color: Rgb565,
-            ) -> Result<(), Self::Error> {
-                self.fills.push((*area, color));
-                self.renderer.fill_solid(area, color)
-            }
-        }
-
         for span in [Span::OneByOne, Span::TwoByOne, Span::TwoByTwo] {
             let config = background_fixture(span)?;
             let widget = config.config().widgets.first().checked()?;
@@ -513,13 +528,11 @@ mod tests {
                 );
                 let mut frame = AlignedFrame::boxed();
                 frame.0.fill(0x5A);
-                let mut target = Tracked {
-                    renderer: St7789Renderer::new(&mut frame.0),
-                    fills: Vec::new(),
-                };
+                let mut target = PaintLog::new(St7789Renderer::new(&mut frame.0));
                 scene.draw_cell(&mut target, 0);
+                check!(target.work().1 >= outer.size.width.strict_mul(outer.size.height));
                 let large: Vec<_> = target
-                    .fills
+                    .fills()
                     .iter()
                     .filter(|entry| entry.0.size.width > 60 && entry.0.size.height > 60)
                     .copied()
