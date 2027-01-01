@@ -464,6 +464,7 @@ mod tests {
     #[test]
     fn completed_eligibility_retains_snoozed_active_but_expires_unlatched_stale_data() -> Result<(), String> {
         use dashboard_config::{ControlAction, WarningScope};
+        use dashboard_host_validation::view_state::WarningPager;
         use dashboard_host_validation::warning_state::WarningCommand;
         for latch in [false, true] {
             let mut raw = dashboard_config::default_config();
@@ -484,6 +485,14 @@ mod tests {
             let snap = model.snapshot();
             let other = PresentedScene::capture(&config, &snap, Page::Dashboard, 2, None, 1);
             check!(!other.eligible);
+            let mut pager = WarningPager::new();
+            check_eq!(PresentedScene::paged(&config, &snap, 2, 1, true, &mut pager), other);
+            let active = PresentedScene::paged(&config, &snap, 1, 1, true, &mut pager);
+            check!(active.attention && active.eligible);
+            check_eq!(active.warning.rules, 1);
+            check_eq!(active.warning.event_serial, snap.warning_event_serial());
+            check_eq!(active.warning.run_id, snap.warning_run_id().checked()?);
+            check_eq!(active.overlay.checked()?.warning_phase(), Some(true));
             check_eq!(
                 model
                     .apply_warning_command(
@@ -500,6 +509,10 @@ mod tests {
             );
             let snoozed = model.snapshot();
             let acknowledged = PresentedScene::capture(&config, &snoozed, Page::Dashboard, 1, None, 1);
+            check_eq!(
+                PresentedScene::paged(&config, &snoozed, 1, 1, false, &mut pager),
+                acknowledged
+            );
             check!(acknowledged.eligible);
             check!(!acknowledged.attention);
             check_eq!(
@@ -507,6 +520,14 @@ mod tests {
                 rgb(10000, 0, 0)
             );
             let stale = PresentedScene::capture(&config, &snoozed, Page::Dashboard, 1, None, 10000);
+            let expired = PresentedScene::paged(&config, &snoozed, 1, 10000, true, &mut pager);
+            check_eq!(expired.eligible, stale.eligible);
+            check_eq!(expired.attention, stale.attention);
+            check_eq!(expired.overlay.is_some(), stale.attention);
+            let backwards = PresentedScene::paged(&config, &snap, 1, 1, true, &mut pager);
+            check!(backwards.eligible && backwards.attention);
+            check_eq!(backwards.warning.rules, 0);
+            check!(backwards.overlay.is_none());
             // The shared contract retains a latch until cleared and acknowledged.
             check_eq!(stale.eligible, latch);
             check_eq!(

@@ -2,13 +2,13 @@
 //! the display board's active-low GPIO wiring.
 use core::fmt;
 
-use dashboard_config::{LedPattern, LedPatternKind, LedSettings, ValidatedConfig, WarningScope};
+use dashboard_config::{LedPattern, LedPatternKind, LedSettings, ValidatedConfig};
 
 use crate::acquisition::DashboardSnapshot;
-use crate::alarms::RuleIndex;
 use crate::display::pipeline::FrameToken;
 use crate::instrument_panel::Overlay;
 use crate::pages::Page;
+use crate::view_state::{WarningPager, scoped_warnings};
 
 /// Immutable identity of the warning page whose pixels completed transmission.
 ///
@@ -154,24 +154,69 @@ impl PresentedScene {
         overlay: Option<Overlay>,
         now: u64,
     ) -> Self {
+        let Some(scope) = scoped_warnings(config, snapshot, view, now) else {
+            return Self::EMPTY;
+        };
+        Self::from_scope(snapshot, page, overlay, scope)
+    }
+
+    /// Return Dashboard warning and LED evidence for `config`, `snapshot`
+    /// and `view` at `now` ms. Advance `pager` using the captured `blink` phase.
+    ///
+    /// Call only after giving startup and user feedback precedence.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::{default_config, validate};
+    /// use dashboard_core::acquisition::DashboardSnapshot;
+    /// use dashboard_core::status_led::PresentedScene;
+    /// use dashboard_core::view_state::WarningPager;
+    /// if let Ok(config) = validate(default_config()) {
+    ///     let scene = PresentedScene::paged(
+    ///         &config,
+    ///         &DashboardSnapshot::EMPTY,
+    ///         1,
+    ///         0,
+    ///         true,
+    ///         &mut WarningPager::new(),
+    ///     );
+    ///     assert_eq!(scene, PresentedScene::EMPTY, "no visible warning");
+    /// }
+    /// ```
+    #[inline]
+    #[must_use = "draw the returned overlay and submit the same evidence"]
+    pub fn paged(
+        config: &ValidatedConfig,
+        snapshot: &DashboardSnapshot,
+        view: u8,
+        now: u64,
+        blink: bool,
+        pager: &mut WarningPager,
+    ) -> Self {
+        let Some(scope) = scoped_warnings(config, snapshot, view, now) else {
+            return Self::EMPTY;
+        };
+        let warning = pager.select_scoped(config, snapshot, view, now, blink, scope.1);
+        let overlay = Overlay::configured_for_page(Page::Dashboard, None, warning);
+        Self::from_scope(snapshot, Page::Dashboard, overlay, scope)
+    }
+
+    /// Return `page` and its actual `overlay` with visibility and attention from `scope`.
+    /// Only Dashboard popup rules carry acknowledgment identity from `snapshot`.
+    fn from_scope(
+        snapshot: &DashboardSnapshot,
+        page: Page,
+        overlay: Option<Overlay>,
+        scope: (bool, u64),
+    ) -> Self {
         let mut state = Self {
             overlay,
             page,
+            eligible: scope.0,
+            attention: scope.1 != 0,
             ..Self::EMPTY
         };
-        for (slot, widget) in config.config().widgets.iter().enumerate() {
-            if config.config().warnings.scope == WarningScope::CurrentView && widget.view != view {
-                continue;
-            }
-            // Rule capacity and widget capacity are both MAX_WIDGETS. Refuse
-            // to publish partial acknowledgment evidence if that changes.
-            let Some(index) = RuleIndex::new(slot) else {
-                return Self::EMPTY;
-            };
-            let event = snapshot.warning_eligibility(index, now);
-            state.eligible |= event.visible();
-            state.attention |= event.attention();
-        }
         if page == Page::Dashboard
             && let Some(rules) = overlay.and_then(Overlay::warning_rules)
         {

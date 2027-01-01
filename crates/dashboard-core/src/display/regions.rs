@@ -46,8 +46,10 @@ use super::{FrameBuffer, HEIGHT, WIDTH};
 const TILE: u16 = 16;
 /// Maximum disjoint/merged rectangles before falling back to a full transfer.
 const MAX_REGIONS: usize = 16;
-/// Maximum row payload starts before conservative full-frame fallback.
+/// Maximum row payload starts. A completed base also permits a contiguous replacement band.
 const MAX_PAYLOAD_STARTS: usize = 128;
+/// At three quarters of panel bytes or above, use a single full-frame transfer.
+const FULL_THRESHOLD: usize = FRAME_BYTES.strict_mul(3).strict_div(4);
 
 /// A nonempty panel rectangle. Coordinates and extents cannot leave the panel.
 ///
@@ -505,6 +507,46 @@ impl DamagePlan {
         previous: &FrameBuffer,
         current: &FrameBuffer,
     ) -> Self {
+        Self::compare(geometry, previous, current, false)
+    }
+
+    /// Compare `current` to an unmodified `completed` frame in the same `geometry` and
+    /// orientation. Return a bounded plan like [`Self::between_in`].
+    ///
+    /// A complete diff needing over 128
+    /// payload starts can use one full-width band strictly below 75% of panel bytes.
+    /// Bind the plan to the completed token through [`PanelHistory::queue`]. If the
+    /// base is unavailable or the orientation changed, use [`Self::full_in`] instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Geometry;
+    /// use dashboard_core::display::FrameBuffer;
+    /// use dashboard_core::display::damage::DamagePlan;
+    /// let completed = FrameBuffer::new();
+    /// let plan = DamagePlan::for_completed(Geometry::Portrait, &completed, &completed);
+    /// assert!(plan.is_empty(), "unchanged panel");
+    /// ```
+    #[inline]
+    #[must_use = "queue the selected regions against the same completed generation"]
+    pub fn for_completed(
+        geometry: Geometry,
+        completed: &FrameBuffer,
+        current: &FrameBuffer,
+    ) -> Self {
+        Self::compare(geometry, completed, current, true)
+    }
+
+    /// Return the exact tile coverage of `previous` versus `current` in `geometry`,
+    /// or full on incomplete or dense diffs. `allow_band` permits replacing an
+    /// over-budget list with a single contiguous payload after the final row.
+    fn compare(
+        geometry: Geometry,
+        previous: &FrameBuffer,
+        current: &FrameBuffer,
+        allow_band: bool,
+    ) -> Self {
         let mut plan = Self {
             geometry,
             regions: Vec::new(),
@@ -513,6 +555,13 @@ impl DamagePlan {
         let stride = usize::from(width).strict_mul(2);
         let tile_bytes = usize::from(TILE).strict_mul(2);
         for y in (0..geometry.height()).step_by(usize::from(TILE)) {
+            let first = usize::from(y).strict_mul(stride);
+            let band_end = first.strict_add(usize::from(TILE).strict_mul(stride));
+            if let (Some(before), Some(after)) = (previous.get(first..band_end), current.get(first..band_end))
+                && before == after
+            {
+                continue;
+            }
             let changed = |x: u16| {
                 let column = usize::from(x).strict_mul(2);
                 (y..y.strict_add(TILE)).any(|row| {
@@ -535,6 +584,10 @@ impl DamagePlan {
                     x = x.strict_add(TILE);
                 }
                 let span = x.strict_sub(start);
+                // The run stopped either at the edge or on an already tested clean separator.
+                if x < width {
+                    x = x.strict_add(TILE);
+                }
                 if let Some(region) = plan.regions.iter_mut().find(|region| {
                     region.x() == start && region.width() == span && region.y().strict_add(region.height()) == y
                 }) {
@@ -554,11 +607,32 @@ impl DamagePlan {
         }
         // Bound command/setup overhead for dense changes. This is a conservative
         // byte policy, not a measured SPI break-even point.
-        if plan.bytes() >= FRAME_BYTES.strict_mul(3).strict_div(4) || plan.transfer_count() > MAX_PAYLOAD_STARTS {
-            Self::full_in(geometry)
-        } else {
-            plan
+        if plan.bytes() >= FULL_THRESHOLD {
+            return Self::full_in(geometry);
         }
+        if plan.transfer_count() > MAX_PAYLOAD_STARTS {
+            if allow_band && let Some(band) = plan.contiguous_band() {
+                plan.regions.clear();
+                if plan.regions.push(band).is_ok() {
+                    return plan;
+                }
+            }
+            return Self::full_in(geometry);
+        }
+        plan
+    }
+
+    /// Return a window covering every changed row, including gaps. Regions are inserted top-first,
+    /// but an early region may extend below the last. Reject empty, invalid or dense bounds.
+    fn contiguous_band(&self) -> Option<Region> {
+        let top = self.regions.first()?.y();
+        let bottom = self
+            .regions
+            .iter()
+            .map(|region| region.y().strict_add(region.height()))
+            .max()?;
+        let band = Region::new_in(self.geometry, 0, top, self.geometry.width(), bottom.checked_sub(top)?)?;
+        (band.bytes() < FULL_THRESHOLD).then_some(band)
     }
 
     /// Returns logical coordinates/stride used by all regions.

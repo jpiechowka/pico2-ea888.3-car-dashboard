@@ -213,6 +213,74 @@ mod tests {
         Ok(())
     }
 
+    /// Two payload bytes per pixel, alternating clean separators, gaps, exact
+    /// 128-start and 75% cutoffs. The earliest window extends below the last.
+    ///
+    /// # Errors
+    /// Return an error on an unsafe expansion, missing pixel or wrong stride.
+    #[test]
+    fn completed_base_expands_only_bounded_over_budget_damage() -> Result<(), String> {
+        use dashboard_config::Geometry;
+        for geometry in [Geometry::Landscape, Geometry::Portrait] {
+            let stride = usize::from(geometry.width()).strict_mul(2);
+            for height in [128_usize, 144, 176, 192, 224, 240] {
+                let mut panel = Box::<FrameBuffer>::default();
+                let mut next = Box::<FrameBuffer>::default();
+                for row in next.chunks_exact_mut(stride).step_by(16).take(height.strict_div(16)) {
+                    *row.last_mut().checked()? = 1;
+                }
+                let original = DamagePlan::between_in(geometry, &panel, &next);
+                let plan = DamagePlan::for_completed(geometry, &panel, &next);
+                check_eq!(original.is_full(), height > 128);
+                if height == 128 {
+                    check_eq!(plan.regions(), original.regions());
+                    check_eq!(plan.transfer_count(), 128);
+                } else {
+                    check_eq!(plan.transfer_count(), 1);
+                    check_eq!(plan.is_full(), stride.strict_mul(height) >= 115_200);
+                    check_eq!(
+                        plan.bytes(),
+                        if plan.is_full() {
+                            153_600
+                        } else {
+                            stride.strict_mul(height)
+                        }
+                    );
+                }
+                apply(&mut panel, &next, &plan)?;
+                check!(panel.as_ref() == next.as_ref());
+            }
+            let mut panel = Box::<FrameBuffer>::default();
+            let mut next = Box::<FrameBuffer>::default();
+            for row in next.chunks_exact_mut(stride).skip(16).step_by(16).take(7) {
+                *row.first_mut().checked()? = 1;
+            }
+            for x in [64, 128] {
+                *next.get_mut(stride.strict_mul(32).strict_add(x)).checked()? = 3;
+            }
+            let plan = DamagePlan::for_completed(geometry, &panel, &next);
+            check_eq!(
+                plan.regions(),
+                &[Region::new_in(geometry, 0, 16, geometry.width(), 112).checked()?]
+            );
+            apply(&mut panel, &next, &plan)?;
+            check!(panel.as_ref() == next.as_ref());
+            next.fill(0);
+            for row in next.chunks_exact_mut(stride).take(80).step_by(16) {
+                for byte in row.iter_mut().step_by(64).take(6) {
+                    *byte = 1;
+                }
+            }
+            // Stagger alternating rows to exhaust the region capacity before the last dirty row.
+            for row in next.chunks_exact_mut(stride).skip(16).take(64).step_by(32) {
+                row.rotate_left(32);
+            }
+            panel.fill(0);
+            check!(DamagePlan::for_completed(geometry, &panel, &next).is_full());
+        }
+        Ok(())
+    }
+
     /// Returns an unchecked fixture token combining physical `buffer` and monotonic `sequence` identity.
     fn token(
         buffer: BufferId,

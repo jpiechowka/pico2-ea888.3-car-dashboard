@@ -24,7 +24,7 @@ pub use dashboard_config::startup::*;
 use dashboard_config::startup_asset::{Asset, AssetError};
 use dashboard_config::{Config, Geometry, Orientation};
 
-pub use self::scene::{StartupFacts, draw};
+pub use self::scene::{StartupFacts, StartupFrame, draw};
 pub use self::state::{Exit, Phase, Startup};
 use crate::display::FrameBuffer;
 use crate::pages::Page;

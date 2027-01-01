@@ -40,7 +40,7 @@ const CYAN: Rgb565 = Rgb565::new(3, 53, 28);
 /// assert_eq!(facts.configured_sources, 8, "selected sources");
 /// assert_eq!(facts.vehicle, VehicleStatus::Demo, "synthetic input");
 /// ```
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct StartupFacts {
     /// Already classified acquisition/adapter state; demo is explicitly labeled synthetic.
     pub vehicle: VehicleStatus,
@@ -50,6 +50,132 @@ pub struct StartupFacts {
     pub settings_loaded: bool,
     /// Configured source count; displayed as selection evidence, never ECU qualification.
     pub configured_sources: u8,
+}
+
+/// Exact identity of a fully drawn built-in frame. Keep one per exclusive
+/// framebuffer, invalidating it on rotation, other writes or discarded work.
+///
+/// A match skips raster work only. It never advances completion or dwell.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::Geometry;
+/// use dashboard_core::startup::{Phase, StartupFacts, StartupFrame, StartupProfile};
+/// use dashboard_core::vehicle_status::VehicleStatus;
+/// let facts = StartupFacts {
+///     vehicle: VehicleStatus::Demo,
+///     config_ok: true,
+///     settings_loaded: false,
+///     configured_sources: 8,
+/// };
+/// let key = |ms| {
+///     StartupFrame::key(
+///         Geometry::Landscape,
+///         Phase::Splash,
+///         StartupProfile::DEFAULT,
+///         ms,
+///         true,
+///         facts,
+///     )
+/// };
+/// assert_eq!(key(0), key(1), "reduced motion is static");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartupFrame {
+    /// Logical pixel dimensions. Same-size mounting flips invalidate the owning lease separately.
+    geometry: dashboard_config::Geometry,
+    /// Every variable input to the selected built-in page.
+    content: Artwork,
+}
+
+/// Only built-in raster content is reusable. Asset rows follow independent validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Artwork {
+    /// Status policy and all facts, including the live vehicle label.
+    Status(
+        /// Select brief or detailed status text.
+        StartupStatus,
+        /// Inputs for this exact status frame.
+        StartupFacts,
+    ),
+    /// Procedural theme and bounded cycle offset in milliseconds.
+    Splash(
+        /// Built-in drawing routine.
+        StartupTheme,
+        /// Time in the 2000 ms loop.
+        u16,
+    ),
+}
+
+/// Return the cycle offset in 0..=1999 ms for phase-relative `elapsed` ms.
+/// `reduced_motion` freezes artwork, otherwise `loop_animation` selects wrap versus hold.
+fn artwork_time(
+    elapsed: u64,
+    loop_animation: bool,
+    reduced_motion: bool,
+) -> Option<u16> {
+    let selected = if reduced_motion {
+        1200
+    } else if loop_animation {
+        elapsed.rem_euclid(2000)
+    } else {
+        elapsed.min(1999)
+    };
+    u16::try_from(selected).ok()
+}
+
+impl StartupFrame {
+    /// Return the identity for `phase` in `geometry` under `profile`, status `facts`,
+    /// phase-relative `elapsed` ms and `reduced_motion`. No identity for custom or normal pages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_config::Geometry;
+    /// use dashboard_core::startup::{Phase, StartupFacts, StartupFrame, StartupProfile};
+    /// use dashboard_core::vehicle_status::VehicleStatus;
+    /// let facts = StartupFacts {
+    ///     vehicle: VehicleStatus::Disabled,
+    ///     config_ok: false,
+    ///     settings_loaded: false,
+    ///     configured_sources: 0,
+    /// };
+    /// assert!(
+    ///     StartupFrame::key(
+    ///         Geometry::Portrait,
+    ///         Phase::Dashboard,
+    ///         StartupProfile::DEFAULT,
+    ///         0,
+    ///         false,
+    ///         facts
+    ///     )
+    ///     .is_none(),
+    ///     "page ownership changed"
+    /// );
+    /// ```
+    #[inline]
+    #[must_use = "compare with the same unmodified framebuffer only"]
+    pub fn key(
+        geometry: dashboard_config::Geometry,
+        phase: Phase,
+        profile: StartupProfile,
+        elapsed: u64,
+        reduced_motion: bool,
+        facts: StartupFacts,
+    ) -> Option<Self> {
+        let content = match phase {
+            Phase::Status => Artwork::Status(profile.status, facts),
+            Phase::Splash if profile.theme != StartupTheme::Custom => {
+                Artwork::Splash(
+                    profile.theme,
+                    artwork_time(elapsed, profile.loop_animation, reduced_motion)?,
+                )
+            }
+            Phase::Splash | Phase::Dashboard => return None,
+        };
+        Some(Self { geometry, content })
+    }
 }
 /// Fills `target` with color `color` at landscape-reference (`x`, `y`) and size (`width`, `height`) pixels.
 ///
@@ -226,16 +352,9 @@ pub fn draw(
     if phase != Phase::Splash {
         return;
     }
-    // Both branches bound the selected time to a single cycle.
-    let selected = if reduced_motion {
-        1200
-    } else if profile.loop_animation {
-        elapsed.rem_euclid(2000)
-    } else {
-        elapsed.min(1999)
+    let Some(time_ms) = artwork_time(elapsed, profile.loop_animation, reduced_motion) else {
+        return;
     };
-    // The branch above limits every possible input, including u64::MAX, to 0..=1999 ms.
-    let Ok(time_ms) = u16::try_from(selected) else { return };
     if profile.theme == StartupTheme::Custom {
         text(target, "CUSTOM ARTWORK UNAVAILABLE", 120, INK, false);
     } else {
@@ -287,6 +406,7 @@ mod tests {
         Phase,
         St7789Renderer,
         StartupFacts,
+        StartupFrame,
         StartupProfile,
         StartupStatus,
         StartupTheme,
@@ -294,6 +414,112 @@ mod tests {
         draw,
     };
     use crate::display::FrameBuffer;
+
+    /// Exercise status facts, geometry, animation timing, held frames and disabled reuse.
+    ///
+    /// # Panics
+    /// Fails if distinct status, geometry, theme or phase inputs share an identity.
+    #[test]
+    fn static_frame_identity_covers_status_and_cycle_boundaries() {
+        let facts = StartupFacts {
+            vehicle: VehicleStatus::Demo,
+            config_ok: true,
+            settings_loaded: false,
+            configured_sources: 8,
+        };
+        let profile = StartupProfile::DEFAULT;
+        for geometry in Geometry::ALL {
+            let status = |input| StartupFrame::key(geometry, Phase::Status, profile, 0, false, input);
+            assert!(status(facts).is_some(), "static status has a key");
+            for other in [
+                StartupFacts {
+                    vehicle: VehicleStatus::Retrying,
+                    ..facts
+                },
+                StartupFacts {
+                    settings_loaded: true,
+                    ..facts
+                },
+                StartupFacts {
+                    config_ok: false,
+                    ..facts
+                },
+                StartupFacts {
+                    configured_sources: 0,
+                    ..facts
+                },
+            ] {
+                assert_ne!(status(facts), status(other), "status inputs differ");
+            }
+            let detailed = StartupProfile {
+                status: StartupStatus::Detailed,
+                ..profile
+            };
+            assert_ne!(
+                status(facts),
+                StartupFrame::key(geometry, Phase::Status, detailed, 0, false, facts),
+                "detail level differs"
+            );
+            for theme in StartupTheme::ALL {
+                let splash = |at, looping, reduced| {
+                    StartupFrame::key(
+                        geometry,
+                        Phase::Splash,
+                        StartupProfile {
+                            theme,
+                            loop_animation: looping,
+                            ..profile
+                        },
+                        at,
+                        reduced,
+                        facts,
+                    )
+                };
+                assert_ne!(status(facts), splash(0, true, false), "phase boundary");
+                assert_eq!(splash(0, true, false), splash(2000, true, false), "loop wraps exactly");
+                assert_eq!(
+                    splash(1200, true, false),
+                    splash(u64::MAX, false, true),
+                    "reduced motion is static"
+                );
+                assert_eq!(
+                    splash(1999, false, false),
+                    splash(u64::MAX, false, false),
+                    "held final frame"
+                );
+                assert_ne!(
+                    splash(1998, false, false),
+                    splash(1999, false, false),
+                    "different animation times"
+                );
+                for other in StartupTheme::ALL {
+                    let alt = StartupProfile {
+                        theme: other,
+                        ..profile
+                    };
+                    assert_eq!(
+                        splash(0, true, false) == StartupFrame::key(geometry, Phase::Splash, alt, 0, false, facts),
+                        other == theme,
+                        "theme identity"
+                    );
+                }
+            }
+            let custom = StartupProfile {
+                theme: StartupTheme::Custom,
+                ..profile
+            };
+            assert!(
+                StartupFrame::key(geometry, Phase::Splash, custom, 0, true, facts).is_none(),
+                "custom rows always decode"
+            );
+            assert!(
+                StartupFrame::key(geometry, Phase::Dashboard, profile, 0, false, facts).is_none(),
+                "normal pages are excluded"
+            );
+        }
+        let keys = Geometry::ALL.map(|geometry| StartupFrame::key(geometry, Phase::Status, profile, 0, false, facts));
+        assert_ne!(keys.first(), keys.last(), "geometry identity");
+    }
 
     /// Check all procedural themes, status and the unavailable custom fallback at animation boundaries.
     ///

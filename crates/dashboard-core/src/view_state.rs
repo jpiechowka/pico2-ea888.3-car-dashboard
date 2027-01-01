@@ -19,6 +19,32 @@ use crate::pages::Page;
 use crate::popup::Popup;
 use crate::warning_state::WarningEligibility;
 
+/// Evaluate `samples` under `config` at `now` ms for `view`. Return scoped
+/// visibility (including snoozed warnings) and global attention bits.
+///
+/// Reject indices outside the shared capacity without publishing partial evidence.
+pub(crate) fn scoped_warnings(
+    config: &ValidatedConfig,
+    samples: &DashboardSnapshot,
+    view: u8,
+    now: u64,
+) -> Option<(bool, u64)> {
+    let mut visible = false;
+    let mut attention = 0_u64;
+    for (slot, widget) in config.config().widgets.iter().enumerate() {
+        if config.config().warnings.scope == WarningScope::CurrentView && widget.view != view {
+            continue;
+        }
+        let index = RuleIndex::new(slot)?;
+        let event = samples.warning_eligibility(index, now);
+        visible |= event.visible();
+        if event.attention() {
+            attention |= 1_u64 << index.index();
+        }
+    }
+    Some((visible, attention))
+}
+
 /// At most twenty printable ASCII bytes for bounded view/warning feedback.
 ///
 /// # Examples
@@ -779,6 +805,22 @@ impl WarningPager {
         now: u64,
         blink: bool,
     ) -> Option<WarningPage> {
+        let (_, attention) = scoped_warnings(config, samples, view, now)?;
+        self.select_scoped(config, samples, view, now, blink, attention)
+    }
+
+    /// Return a page using `attention` from [`scoped_warnings`] for this exact
+    /// `config`, `samples`, `view` and `now` ms, freezing `blink` for submission.
+    /// Empty attention still advances the event frontier and pauses rotation.
+    pub(crate) fn select_scoped(
+        &mut self,
+        config: &ValidatedConfig,
+        samples: &DashboardSnapshot,
+        view: u8,
+        now: u64,
+        blink: bool,
+        attention: u64,
+    ) -> Option<WarningPage> {
         if now < self.last_ms {
             return None;
         }
@@ -788,18 +830,18 @@ impl WarningPager {
             self.pause(now);
             return None;
         }
-        let mut eligible = [0_u8; MAX_WIDGETS];
-        // Reuse the rank scratch after finding the surviving successor.
-        let mut scratch = [0_u8; MAX_WIDGETS];
-        let (count, old_rank) = ordered_rules(config, samples, view, now, self.cursor, &mut eligible, &mut scratch)?;
         let new_run = self.run_id != samples.warning_run_id();
         let new_event = new_run || self.event_serial != samples.warning_event_serial();
         self.run_id = samples.warning_run_id();
         self.event_serial = samples.warning_event_serial();
-        if count == 0 {
+        if attention == 0 {
             self.pause(now);
             return None;
         }
+        let mut eligible = [0_u8; MAX_WIDGETS];
+        // Reuse the rank scratch after finding the surviving successor.
+        let mut scratch = [0_u8; MAX_WIDGETS];
+        let (count, old_rank) = ordered_rules(config, attention, self.cursor, &mut eligible, &mut scratch)?;
         let rules = eligible.get(..count)?;
         let fresh = self.cursor.is_none() || view != self.view || new_run;
         let retained = rules.iter().position(|&rule| Some(rule) == self.cursor);
@@ -842,14 +884,12 @@ impl WarningPager {
 /// Write eligible rule IDs into `rules` and their priority/view/widget positions
 /// into `ranks`. Return the initialized count and previous `cursor` rank.
 ///
-/// `view` limits current-view scope. `samples` is queried at `now` ms under
-/// `config`. Bad indices or insufficient space fail closed with no publication.
+/// `attention` is already scoped. Rank all slots in `config` to retain the
+/// removed cursor's successor. Bad indices or insufficient space fail closed.
 /// See [interleaved views](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/view_navigation.rs).
 fn ordered_rules(
     config: &ValidatedConfig,
-    samples: &DashboardSnapshot,
-    view: u8,
-    now: u64,
+    attention: u64,
     cursor: Option<u8>,
     rules: &mut [u8],
     ranks: &mut [u8],
@@ -868,9 +908,7 @@ fn ordered_rules(
                 if cursor == Some(index) {
                     old_rank = rank;
                 }
-                if (source.warnings.scope == WarningScope::AllViews || widget.view == view)
-                    && samples.warning_eligibility(RuleIndex::new(slot)?, now).attention()
-                {
+                if attention & (1_u64 << index) != 0 {
                     *rules.get_mut(count)? = index;
                     *ranks.get_mut(count)? = rank;
                     count = count.checked_add(1)?;
