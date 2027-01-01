@@ -26,7 +26,7 @@ mod tests {
 
     use super::checks::{Checked as _, check, check_eq};
 
-    /// Independent reflected ISO-HDLC state for `bytes` from unfinalized `seed`, processing one bit at a time.
+    /// Return the reflected ISO-HDLC state for `bytes` from unfinalized `seed`, processing one bit at a time.
     fn reference_crc(
         seed: u32,
         bytes: &[u8],

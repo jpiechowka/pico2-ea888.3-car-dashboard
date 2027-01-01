@@ -207,25 +207,6 @@ pub struct PublicationIdentity {
     diagnostics: CacheExhaustionStatus,
 }
 
-impl PublicationIdentity {
-    /// Combine the producer `origin`, publication `revision` and current cache `diagnostics`.
-    /// An absent origin or exhausted zero revision requires an unconditional publication.
-    ///
-    /// A graph can lose its identity without a new measurement.
-    /// See [`exhausted_revision_publishes_without_sample_and_never_freezes_either_buffer`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/acquisition.rs).
-    fn from_parts(
-        origin: Option<NonZeroU32>,
-        revision: u64,
-        diagnostics: CacheExhaustionStatus,
-    ) -> Option<Self> {
-        Some(Self {
-            origin: origin?,
-            revision: NonZeroU64::new(revision)?,
-            diagnostics,
-        })
-    }
-}
-
 /// Coherent acquisition publication; consumers evaluate freshness at their own
 /// monotonic time and never advance producer warning dwell by redrawing.
 ///
@@ -480,7 +461,11 @@ impl DashboardSnapshot {
     #[inline]
     #[must_use = "compare proofs before skipping a publication"]
     pub fn publication_identity(&self) -> Option<PublicationIdentity> {
-        PublicationIdentity::from_parts(self.origin, self.publication, self.cache_exhaustion)
+        Some(PublicationIdentity {
+            origin: self.origin?,
+            revision: NonZeroU64::new(self.publication)?,
+            diagnostics: self.cache_exhaustion,
+        })
     }
 
     /// Returns the nonzero revision through `u64::MAX`, independent of sample sequence and reset generation.
@@ -2474,11 +2459,13 @@ impl<C: ConfigurationHandle> AcquisitionOwner<C> {
     #[inline]
     #[must_use = "compare complete proofs only while the producer remains unchanged"]
     pub fn publication_identity(&self) -> Option<PublicationIdentity> {
-        PublicationIdentity::from_parts(
-            self.state.origin,
-            self.state.publication,
-            self.cache_exhaustion_status(),
-        )
+        // Compute live diagnostics only after both IDs qualify. Snapshot readers
+        // instead use the frozen observation in their stack-checked publisher.
+        Some(PublicationIdentity {
+            origin: self.state.origin?,
+            revision: NonZeroU64::new(self.state.publication)?,
+            diagnostics: self.cache_exhaustion_status(),
+        })
     }
 
     #[inline(never)]

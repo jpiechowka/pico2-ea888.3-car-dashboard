@@ -102,24 +102,33 @@ fn configured_model(resources: &Resources) -> AcquisitionModel<&'static views::V
 /// Publishes `model` through `sender` only when its identity differs from `previous`, or identity is
 /// unavailable.
 ///
-/// A missing `previous` forces a copy during maintenance. Outside Demo the producer
-/// checks the proof before building the snapshot. Demo normally changes every tick.
-/// Update `previous` only after sending. This frame keeps copies out of construction.
+/// A missing `previous` forces a copy during maintenance. The caller filters
+/// duplicate producer steps before entering this isolated, stack-checked frame.
+/// Recheck the snapshot proof and update `previous` only after sending.
 fn publish_snapshot(
     #[cfg(feature = "longan-rx12")] model: &Vehicle<'_, longan::HardwarePort>,
     #[cfg(not(feature = "longan-rx12"))] model: &AcquisitionModel<&views::ValidatedConfig>,
     sender: &watch::DynSender<'_, DashboardSnapshot>,
     previous: &mut Option<acquisition::PublicationIdentity>,
 ) {
-    #[cfg(not(feature = "demo"))]
-    if previous.is_some() && *previous == model.publication_identity() {
-        return;
-    }
     let snapshot = model.snapshot();
     let identity = snapshot.publication_identity();
     if identity.is_none() || *previous != identity {
         sender.send(snapshot);
         *previous = identity;
+    }
+}
+
+/// Publish `model` to `sender` and refresh `previous` unless both proofs exist
+/// and match. Demo changes every tick. Maintenance always takes the forced path.
+fn publish_if_changed(
+    #[cfg(feature = "longan-rx12")] model: &Vehicle<'_, longan::HardwarePort>,
+    #[cfg(not(feature = "longan-rx12"))] model: &AcquisitionModel<&views::ValidatedConfig>,
+    sender: &watch::DynSender<'_, DashboardSnapshot>,
+    previous: &mut Option<acquisition::PublicationIdentity>,
+) {
+    if cfg!(feature = "demo") || previous.is_none() || *previous != model.publication_identity() {
+        publish_snapshot(model, sender, previous);
     }
 }
 
@@ -322,7 +331,7 @@ pub mod owner {
         log_info,
         maintain,
         profiling,
-        publish_snapshot,
+        publish_if_changed,
         publish_work,
         recovery,
     };
@@ -412,7 +421,8 @@ pub mod owner {
             // At most 100 Hz publication; no repeated bounded snapshot copy
             // when the backend has neither new data, faults nor a reset ack.
             if previous_snapshot.is_none() || last_publication.elapsed() >= Duration::from_millis(10) {
-                publish_snapshot(&model, &sender, &mut previous_snapshot);
+                // Link and clock updates remain independent of measurement delivery.
+                publish_if_changed(&model, &sender, &mut previous_snapshot);
                 #[cfg(feature = "longan-rx12")]
                 {
                     let link = model.link();

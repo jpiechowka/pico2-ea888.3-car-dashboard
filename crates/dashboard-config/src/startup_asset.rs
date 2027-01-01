@@ -14,7 +14,7 @@
 use alloc::sync::Arc;
 use core::fmt::{self, Debug, Formatter};
 
-use crate::{Geometry, crc_update};
+use crate::Geometry;
 
 /// Current EASA container version; version one remains accepted for landscape only.
 pub const VERSION: u16 = 2;
@@ -298,6 +298,69 @@ fn address_at(
 #[inline]
 #[must_use = "compare this checksum with the stored value"]
 pub fn crc32(bytes: &[u8]) -> u32 { crate::crc32(bytes) }
+
+/// Return the four-bit contribution of low `nibble` (0..=15) for the reflected ISO-HDLC polynomial.
+///
+/// Every contribution is exercised by the full byte sweep in
+/// [`crc_matches_bitwise_oracle_at_all_page_splits_for_four_seeds`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/settings_journal.rs).
+const fn crc_nibble(nibble: u8) -> u32 {
+    let mut remainder = u32::from_le_bytes([nibble, 0, 0, 0]);
+    let mut bits = 4_u8;
+    while bits != 0 {
+        remainder = (remainder >> 1_u32) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(remainder & 1));
+        bits = bits.strict_sub(1);
+    }
+    remainder
+}
+
+/// Four reflected bit steps per entry. Generate the 64-byte table once at compile time.
+const CRC_NIBBLES: [u32; 16] = {
+    let mut table = [0; 16];
+    let mut entries: &mut [u32] = &mut table;
+    let mut nibble = 0_u8;
+    while let Some((entry, tail)) = entries.split_first_mut() {
+        *entry = crc_nibble(nibble);
+        entries = tail;
+        nibble = nibble.strict_add(1);
+    }
+    table
+};
+
+/// Extend an unfinalized reflected CRC-32/ISO-HDLC `crc` with `bytes` and return
+/// the new state. Start with all ones, complement only after the final segment.
+/// Empty input leaves the state unchanged.
+///
+/// # Examples
+///
+/// ```
+/// use dashboard_config::crc_update;
+/// let prefix = crc_update(u32::MAX, b"1234");
+/// assert_eq!(
+///     !crc_update(prefix, b"56789"),
+///     0xCBF4_3926,
+///     "segmented check vector"
+/// );
+/// ```
+// Keep one stack-accounted CRC boundary shared by codec, artwork and journals.
+#[inline(never)]
+#[must_use = "retain unfinalized state across segments and complement once at the end"]
+pub fn crc_update(
+    mut crc: u32,
+    bytes: &[u8],
+) -> u32 {
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..2_u8 {
+            let nibble = crc.to_le_bytes()[0] & 15;
+            let contribution = CRC_NIBBLES
+                .get(usize::from(nibble))
+                .copied()
+                .unwrap_or_else(|| crc_nibble(nibble));
+            crc = (crc >> 4_u32) ^ contribution;
+        }
+    }
+    crc
+}
 
 /// Excludes the global CRC field at 28..32, not any frame CRC fields.
 /// Returns a checksum for `bytes` of at least `HEADER_BYTES`, otherwise None; does not admit the format.

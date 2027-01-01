@@ -173,7 +173,7 @@ records the independent review, compiled configurations and residual limits.
 | D002 | `firmware/pico2/src/view_config.rs` | `redundant_pub_crate` | 687a8c4708cd4f6919dfb56eacd37ca0c5dd1de0915cc2b60e8a1a58752fb16b |
 | D003 | `firmware/pico2/src/main.rs` | `future_not_send` | 42d1ecd0a9b1dc86d2c57dfc03402bf84f2c46abceecb7d145001ca6871063a2 |
 | D004 | `firmware/pico2/src/main.rs` | `future_not_send` | 42d1ecd0a9b1dc86d2c57dfc03402bf84f2c46abceecb7d145001ca6871063a2 |
-1625f876307f7e2042c55947dbe3f80b55910f9ced4e64e795763bfe31a6ccc9c |
+| D005 | `firmware/pico2/src/tasks/acquisition.rs` | `future_not_send` | 797b672ecba21d2d436652320a3e7429b9fd78356760b9e47f6b5d0085c32e9f |
 | D006 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
 | D007 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
 | D008 | `firmware/pico2/src/tasks/ble.rs` | `future_not_send` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
@@ -202,15 +202,15 @@ records the independent review, compiled configurations and residual limits.
 | D031 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
 | D032 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
 | D033 | `firmware/pico2/src/tasks/ble.rs` | `expect_used` | 1afddaa1c82342915339a5e2eec72256e24d0b158a1c6ca049b02e8c3d30c81f |
-1625f876307f7e2042c55947dbe3f80b55910f9ced4e64e795763bfe31a6ccc9c |
-1625f876307f7e2042c55947dbe3f80b55910f9ced4e64e795763bfe31a6ccc9c |
+| D034 | `firmware/pico2/src/tasks/acquisition.rs` | `expect_used` | 797b672ecba21d2d436652320a3e7429b9fd78356760b9e47f6b5d0085c32e9f |
+| D035 | `firmware/pico2/src/tasks/acquisition.rs` | `expect_used` | 797b672ecba21d2d436652320a3e7429b9fd78356760b9e47f6b5d0085c32e9f |
 | D036 | `firmware/pico2/src/tasks/maintenance.rs` | `expect_used` | 2680564a07e5e49bbaa8e616b7cbc794360c7ec4bc5af8a3adbc97f70e2f5556 |
 | D037 | `firmware/pico2/src/tasks/flush.rs` | `expect_used` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
 | D038 | `firmware/pico2/src/tasks/flush.rs` | `expect_used` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
 | D039 | `firmware/pico2/src/tasks/flush.rs` | `panic` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
 | D040 | `firmware/pico2/src/tasks/flush.rs` | `panic` | 9b255841a827e0df13ed490a7bf46e618578f50bcac180d16d7be7b4d6c1bcae |
 | D041 | `firmware/pico2/src/tasks/recovery.rs` | `panic` | f6fca5d909602c58ba5d4dfaa18918d78920411b64665a91205558d4cb9e170e |
-1625f876307f7e2042c55947dbe3f80b55910f9ced4e64e795763bfe31a6ccc9c |
+| D042 | `firmware/pico2/src/tasks/acquisition.rs` | `future_not_send` | 797b672ecba21d2d436652320a3e7429b9fd78356760b9e47f6b5d0085c32e9f |
 | L001 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
 | L002 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
 | L003 | `firmware/pico2/src/profiling/target_bench.rs` | `missing_asserts_for_indexing` | b0b2feb90956c6fd7bf66899c0155c39ffcf7ed4c12aecdb724eb819c8b42af2 |
