@@ -24,7 +24,9 @@ pub(crate) const VENDOR_DIGESTS: [(&str, &str); 4] = [
     ),
     (
         "cyw43",
-        "f553decefc6ed5300c2d8bc26f7cc557684fd220eb4d02121eede16439cff573",
+        // Contiguous TX changed bluetooth.rs. Both upstream unused-method
+        // annotations still attach to bt_set_awake and bt_set_intr.
+        "bc9da8d568bdcaf18b305d26977b1a3227d2c202745abc2a69c3a69517aae92d",
     ),
     (
         "embassy-rp",
