@@ -26,6 +26,52 @@ mod tests {
 
     use super::checks::{Checked as _, check, check_eq};
 
+    /// Independent reflected ISO-HDLC state for `bytes` from unfinalized `seed`, processing one bit at a time.
+    fn reference_crc(
+        seed: u32,
+        bytes: &[u8],
+    ) -> u32 {
+        bytes.iter().fold(seed, |state, byte| {
+            let mut next = state ^ u32::from(*byte);
+            for _ in 0..8_u8 {
+                next = (next >> 1_u32) ^ if next & 1 == 0 { 0 } else { 0xEDB8_8320 };
+            }
+            next
+        })
+    }
+
+    /// Cross-check each public CRC path against bitwise checksums and discontiguous partial updates.
+    ///
+    /// # Errors
+    /// Returns an error on altered seed, complement, byte order, excluded fields or parser limits.
+    #[test]
+    fn crc_matches_bitwise_oracle_at_all_page_splits_for_four_seeds() -> Result<(), String> {
+        use dashboard_config::startup_asset;
+        use dashboard_core::discovery::capture_store;
+
+        let bytes = (0..=u8::MAX).chain((0..=u8::MAX).rev()).collect::<Vec<_>>();
+        let header_crc = reference_crc(u32::MAX, bytes.get(..28).checked()?);
+        for length in 0..=bytes.len() {
+            let data = bytes.get(..length).checked()?;
+            let checksum = !reference_crc(u32::MAX, data);
+            check_eq!(dashboard_config::crc32(data), checksum);
+            check_eq!(settings::crc32(data), checksum);
+            check_eq!(capture_store::crc32(data), checksum);
+            check_eq!(startup_asset::crc32(data), checksum);
+            let asset = data.get(32..).map(|body| !reference_crc(header_crc, body));
+            check_eq!(startup_asset::asset_crc32(data), asset);
+            for seed in [0, u32::MAX, 0x0123_4567, 0xABCD_EF80] {
+                let prefix = dashboard_config::crc_update(seed, data);
+                check_eq!(prefix, reference_crc(seed, data));
+                check_eq!(
+                    dashboard_config::crc_update(prefix, bytes.get(length..).checked()?),
+                    reference_crc(seed, &bytes)
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Byte-addressable NOR model; partial-prefix/bit tests are software fault models, not electrical guarantees.
     #[derive(Clone)]
     struct Flash {

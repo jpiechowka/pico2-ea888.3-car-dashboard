@@ -14,7 +14,7 @@
 use alloc::sync::Arc;
 use core::fmt::{self, Debug, Formatter};
 
-use crate::Geometry;
+use crate::{Geometry, crc_update};
 
 /// Current EASA container version; version one remains accepted for landscape only.
 pub const VERSION: u16 = 2;
@@ -297,23 +297,8 @@ fn address_at(
 /// ```
 #[inline]
 #[must_use = "compare this checksum with the stored value"]
-pub fn crc32(bytes: &[u8]) -> u32 { !crc_update(!0, bytes) }
-/// Extend uncomplemented state `crc` with `bytes`; returns state for chaining before final inversion.
-///
-/// The one-frame landscape fixture yields 240 complete rows in
-/// [`raw_rle_and_incremental_admission_agree`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-config/tests/startup_asset.rs).
-fn crc_update(
-    mut crc: u32,
-    bytes: &[u8],
-) -> u32 {
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8_u8 {
-            crc = (crc >> 1_u8) ^ (0xEDB8_8320 & (0_u32.wrapping_sub(crc & 1)));
-        }
-    }
-    crc
-}
+pub fn crc32(bytes: &[u8]) -> u32 { crate::crc32(bytes) }
+
 /// Excludes the global CRC field at 28..32, not any frame CRC fields.
 /// Returns a checksum for `bytes` of at least `HEADER_BYTES`, otherwise None; does not admit the format.
 ///

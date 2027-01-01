@@ -688,16 +688,8 @@ impl Scan {
 /// ```
 #[must_use = "compare the checksum with the stored value"]
 #[inline]
-pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0_u8..8 {
-            crc = (crc >> 1_u32) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
-    }
-    !crc
-}
+pub fn crc32(bytes: &[u8]) -> u32 { dashboard_config::crc32(bytes) }
+
 /// Returns whether every byte in `bytes` is erased 0xFF; empty input is vacuously erased.
 ///
 /// An all-ones page is erased. A data page is occupied.

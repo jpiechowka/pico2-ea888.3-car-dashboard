@@ -10,6 +10,8 @@ use core::fmt;
 use core::future::{poll_fn, ready};
 use core::task::Poll;
 
+use dashboard_config::crc_update;
+
 /// Flash program-page and journal-envelope size in bytes.
 pub const PAGE_BYTES: usize = 256;
 /// Flash erase-sector size in bytes; operations never combine sectors.
@@ -546,24 +548,6 @@ const VERSION: u16 = 1;
 /// Byte offset of the final page within one copy.
 const COMMIT_OFFSET: usize = COPY_BYTES - PAGE_BYTES;
 
-/// Returns the unfinalized reflected CRC state after folding `bytes` into initial `crc`.
-/// Uses polynomial 0xEDB88320; callers supply initialization and final XOR.
-///
-/// The standard nine-digit check string produces the published checksum.
-/// See [`crc_matches_published_iso_hdlc_check_and_empty_vector`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
-fn crc_update(
-    mut crc: u32,
-    bytes: &[u8],
-) -> u32 {
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0_u8..8 {
-            crc = (crc >> 1_u32) ^ (0xEDB8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
-    }
-    crc
-}
-
 /// CRC-32/ISO-HDLC: reflected polynomial, all-ones initial value and final XOR.
 /// Returns the checksum of `bytes`; an empty slice returns zero. Detects corruption,
 /// not malicious replacement or authenticity.
@@ -577,7 +561,7 @@ fn crc_update(
 /// ```
 #[inline]
 #[must_use = "Compare the checksum with the expected payload or envelope CRC."]
-pub fn crc32(bytes: &[u8]) -> u32 { !crc_update(u32::MAX, bytes) }
+pub fn crc32(bytes: &[u8]) -> u32 { dashboard_config::crc32(bytes) }
 
 /// Returns the envelope checksum of `bytes`, excluding its checksum field at bytes 32..36.
 ///
@@ -785,7 +769,8 @@ where
 }
 
 /// Returns whether admitted `capture`'s payload CRC matches flash read through exclusive `storage`, using
-/// `page` scratch.
+/// `page` scratch. Copies up to one page of payload into zeroed `prefix` scratch,
+/// which stays untrusted unless the complete CRC matches.
 ///
 /// Metadata must already be bounded by header admission. Propagates read errors; cancellation affects
 /// scratch only and never programs flash.
@@ -800,6 +785,7 @@ async fn payload_valid<S>(
     storage: &mut S,
     capture: StoredCapture,
     page: &mut [u8; PAGE_BYTES],
+    prefix: &mut [u8],
 ) -> Result<bool, Error<S::Error>>
 where
     S: Storage,
@@ -814,7 +800,12 @@ where
             .read(address, page.get_mut(..count).ok_or(Error::InvalidLength)?)
             .await
             .map_err(Error::Storage)?;
-        crc = crc_update(crc, page.get(..count).ok_or(Error::InvalidLength)?);
+        let payload = page.get(..count).ok_or(Error::InvalidLength)?;
+        if offset == 0 && !prefix.is_empty() {
+            let retained = count.min(prefix.len());
+            prefix.split_at_mut(retained).0.copy_from_slice(payload.split_at(retained).0);
+        }
+        crc = crc_update(crc, payload);
     }
     Ok(!crc == capture.payload_crc)
 }
@@ -822,7 +813,8 @@ where
 /// Returns full physical-copy admission for prevalidated `slot`/`copy` using exclusive `storage`: whole-copy
 /// erasure or header/commit/payload integrity.
 ///
-/// Adapter read errors propagate; unknown journal versions remain protected without payload interpretation.
+/// Adapter read errors propagate. Unknown journal versions remain protected.
+/// Only a verified copy admits its zero-padded payload `prefix` scratch.
 ///
 /// The reader falls back to a prior generation after damage to the newest header.
 /// See [`corrupted_newest_header_payload_or_commit_falls_back_to_previous`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/host/tests/probe_capture_store.rs).
@@ -834,6 +826,7 @@ async fn inspect_copy<S>(
     storage: &mut S,
     slot: u8,
     copy: u8,
+    prefix: &mut [u8],
 ) -> Result<Result<StoredCapture, CopyIssue>, Error<S::Error>>
 where
     S: Storage,
@@ -857,7 +850,7 @@ where
         .read(page_address(slot, copy, COMMIT_OFFSET)?, &mut page)
         .await
         .map_err(Error::Storage)?;
-    if !valid_commit(&page, capture, header_crc) || !payload_valid(storage, capture, &mut page).await? {
+    if !valid_commit(&page, capture, header_crc) || !payload_valid(storage, capture, &mut page, prefix).await? {
         return Ok(Err(CopyIssue::Corrupt));
     }
     Ok(state)
@@ -889,15 +882,52 @@ pub async fn inspect_slot<S>(
 where
     S: Storage,
 {
+    inspect_slot_with_prefixes::<S, 0>(storage, slot).await.map(|(info, _empty)| info)
+}
+
+/// Inspects both copies of zero-based `slot` through exclusive `storage` and
+/// returns the usual admission plus up to `N` opaque bytes per physical copy.
+///
+/// The prefixes come from the same reads as the payload CRC. A valid short copy
+/// is zero-padded beyond its declared length. Invalid copies return only zeros.
+/// Use only the corresponding admitted length, within this transaction. A later
+/// read or mutation still requires fresh checks. Cancellation never writes storage.
+///
+/// # Errors
+/// Rejects invalid slots, `N` greater than one page, ambiguous generations and
+/// adapter errors. No prefixes escape on failure.
+///
+/// # Examples
+///
+/// A blank journal cannot provide a committed prefix.
+#[doc = journal_example!(r#"use dashboard_core::discovery::capture_store::inspect_slot_with_prefixes;
+let mut image = capture_store::JournalImage::from(&ERASED);
+let result = poll(inspect_slot_with_prefixes::<_, 8>(&mut image, 0));
+assert!(
+    matches!(result, Poll::Ready(Ok((info, bytes))) if info.selected().is_none() && bytes == [[0; 8]; 2]),
+    "blank slot has no prefix"
+);"#)]
+#[inline]
+pub async fn inspect_slot_with_prefixes<S, const N: usize>(
+    storage: &mut S,
+    slot: u8,
+) -> Result<(SlotInfo, [[u8; N]; 2]), Error<S::Error>>
+where
+    S: Storage,
+{
     if slot >= SLOT_COUNT {
         return Err(Error::InvalidSlot);
     }
+    if N > PAGE_BYTES {
+        return Err(Error::InvalidLength);
+    }
+    let mut prefixes = [[0; N]; 2];
     let mut info = SlotInfo {
         copies: [Err(CopyIssue::Empty); 2],
         selected: None,
     };
-    for copy in 0_u8..2 {
-        let state = inspect_copy(storage, slot, copy).await?;
+    for (copy, prefix) in (0_u8..2).zip(&mut prefixes) {
+        let state = inspect_copy(storage, slot, copy, prefix).await?;
         if let Ok(candidate) = state {
             if let Some(previous) = info.selected() {
                 if candidate.generation == previous.generation {
@@ -909,10 +939,12 @@ where
             } else {
                 info.selected = Some(copy);
             }
+        } else {
+            prefix.fill(0);
         }
         *info.copies.get_mut(usize::from(copy)).ok_or(Error::InvalidSlot)? = state;
     }
-    Ok(info)
+    Ok((info, prefixes))
 }
 
 /// Returns the no-selected-copy error for `info`: first unknown schema, all-empty,
@@ -993,7 +1025,7 @@ where
     if capture.slot >= SLOT_COUNT || capture.copy >= 2 {
         return Err(Error::InvalidSlot);
     }
-    if inspect_copy(storage, capture.slot, capture.copy).await? != Ok(capture) {
+    if inspect_copy(storage, capture.slot, capture.copy, &mut []).await? != Ok(capture) {
         return Err(Error::VerifyFailed);
     }
     Ok(())
@@ -1221,7 +1253,7 @@ where
     storage.read(address, &mut page).await.map_err(Error::Storage)?;
     if parse_header(&page, slot, copy) != Ok(capture)
         || page[32..36] != header_crc.to_le_bytes()
-        || !payload_valid(storage, capture, &mut page).await?
+        || !payload_valid(storage, capture, &mut page, &mut []).await?
     {
         return Err(Error::VerifyFailed);
     }
@@ -1230,7 +1262,7 @@ where
         .program_page(page_address(slot, copy, COMMIT_OFFSET)?, &page)
         .await
         .map_err(Error::Storage)?;
-    if inspect_copy(storage, slot, copy).await? != Ok(capture) {
+    if inspect_copy(storage, slot, copy, &mut []).await? != Ok(capture) {
         return Err(Error::VerifyFailed);
     }
     Ok(capture)
