@@ -44,6 +44,7 @@ pub mod panel;
 #[path = "drivers/watchdog.rs"]
 pub mod recovery_watchdog;
 pub mod seesaw;
+pub mod supervision;
 
 /// Shared hardware timing and stack measurements.
 mod profiling {

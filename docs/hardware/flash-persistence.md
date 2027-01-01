@@ -93,6 +93,28 @@ I2C operation is canceled to make the gate pass. Owners resume between journal
 steps and must make fresh progress before another ticket. Write/resume failure
 cannot keep the watchdog alive through a feed loop.
 
+The [probe](../../firmware/ble-probe/src/tasks.rs) and
+[dashboard](../../firmware/pico2/src/tasks/recovery.rs) supervisors wake on
+Begin and End mailbox readiness or the next [50 ms deadline](../../firmware/pico2/src/supervision.rs).
+Readiness leaves the request queued while the supervisor checks current
+progress and faults. Early wakes leave the periodic deadline fixed. Only
+successful Begin admission issues the single entry feed. Ordinary feeds
+require a periodic check with no outstanding ticket and no failure. Probe
+LEDs retain the periodic cadence, with an immediate override on failure.
+A failed supervisor ignores further requests. [Host tests](../../host/tests/progress_health.rs)
+exercise all 74 request wakes for a maximum capture, stalled owners and a
+queued request after failure. The number of physical mutations is unchanged.
+
+The [dashboard radio owner](../../firmware/pico2/src/tasks/ble.rs) advances
+its session generation at the completed bus boundary before waking the
+active connection waiter. The probe uses the same [single-waiter mechanism](../../firmware/pico2/src/tasks/intent.rs)
+for [UI requests and cancellation](../../firmware/ble-probe/src/request_state.rs).
+The waiter registers before checking authoritative state. A same-generation
+collector stop interrupts active work, while a post-cleanup waiter requires a
+new revision before another connection. A wake cannot acknowledge a park,
+confirm a disconnect or authorize another command. The independent CYW43
+idle-service timer and checks for actual link cleanup remain in effect.
+
 The inactive copy is erased, programmed and read back before its separate commit
 page is written. A normal save retains the previously valid copy through torn
 writes. Unknown journal or capture payload formats block replacement, including
@@ -100,6 +122,14 @@ an unknown inactive copy. A distinct local Reset confirmation is required to
 erase both copies; Reset itself cannot promise power-loss preservation. Readable
 supported copies remain accessible when replacement is blocked. Neither CRC nor
 a source digest authenticates the capture's origin.
+
+The configuration, startup art, settings and capture formats share the
+[64-byte CRC-32 table](../../crates/dashboard-config/src/startup_asset.rs). Each
+format still selects its own byte ranges, including the omitted checksum
+fields. Reads and checksum calculations run with XIP available, outside the
+HAL's SRAM-only program and erase calls. [Host checks](../../host/tests/settings_journal.rs)
+compare complete and segmented updates against an independent bitwise loop.
+
 All four logical slots can be occupied: replacing one uses its own inactive
 copy and needs no spare logical slot. Generation exhaustion blocks save before
 erase and requires explicit Reset; the final committed generation remains

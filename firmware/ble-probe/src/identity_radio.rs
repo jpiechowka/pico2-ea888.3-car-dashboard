@@ -52,13 +52,9 @@ struct Monotonic;
 
 /// Stops active identity/collection work when `revision` changes or that collector is canceled.
 ///
-/// Checks every 10 ms without changing the request. Post-operation waits must use changed instead,
-/// so a retained canceled Collect action can publish End and cannot automatically reconnect.
-async fn interrupted(revision: u32) {
-    while bridge::request().revision == revision && !bridge::request_state::collection_cancelled(revision) {
-        Timer::after_millis(10).await;
-    }
-}
+/// Rechecks the request on wake. Post-operation waits use only the revision
+/// so a retained canceled Collect action can publish End without reconnecting.
+async fn interrupted(revision: u32) { bridge::request_state::wait(revision, true).await; }
 
 /// Borrowed attempt state retained by the outer lifecycle across canceled futures.
 struct Attempt<'owner> {

@@ -99,14 +99,16 @@ pub(crate) async fn state(
         RadioPhase::Fault => "fault",
     };
     if error == ProbeError::None {
-        probe_log!(info,
+        probe_log!(
+            info,
             "probe.radio phase={} revision={} at_ms={}",
             stage,
             revision,
             Instant::now().as_millis()
         );
     } else {
-        probe_log!(warn,
+        probe_log!(
+            warn,
             "probe.radio phase={} revision={} error={} at_ms={}",
             stage,
             revision,
@@ -116,13 +118,9 @@ pub(crate) async fn state(
     }
     bridge::emit_event(Event::State { revision, phase, error }).await;
 }
-/// Waits until the UI operation no longer has `revision`, checking every 10 ms.
-/// This is generation cancellation evidence, not a radio cleanup acknowledgement.
-pub(crate) async fn changed(revision: u32) {
-    while bridge::request().revision == revision {
-        Timer::after_millis(10).await;
-    }
-}
+/// Waits until the UI operation no longer has `revision`. A retained stop
+/// from the same collector generation cannot trigger a new connection.
+pub(crate) async fn changed(revision: u32) { bridge::request_state::wait(revision, false).await; }
 /// Never returns: latches fatal radio state for `error`, publishes it, then waits forever.
 /// Clears ready and preserves the outer CYW owner until independent watchdog reset.
 pub(crate) async fn fault(error: ProbeError) -> ! {
@@ -337,7 +335,8 @@ pub(crate) async fn failed(
     revision: u32,
     failure: InspectionFailure,
 ) {
-    probe_log!(warn,
+    probe_log!(
+        warn,
         "probe.failure revision={} stage={} reason={} code={:?} range={:?} last_accepted={:?} elapsed_ms={:?}",
         revision,
         failure.stage.label(),

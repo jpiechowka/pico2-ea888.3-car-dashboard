@@ -51,6 +51,7 @@ mod tests {
 
     use self::alloc::collections::VecDeque;
     use self::alloc::sync::Arc;
+    use self::alloc::task::Wake;
     use super::checks::{Checked as _, check, check_eq};
     use super::collection_flow::Transport;
     use super::identity_flow::Clock;
@@ -1182,6 +1183,56 @@ mod tests {
         Ok(())
     }
 
+    /// Counts explicit hints without polling the radio as a side effect.
+    #[derive(Default)]
+    struct IntentWakes(
+        /// Number of radio-task wakes requested since construction.
+        AtomicUsize,
+    );
+
+    impl Wake for IntentWakes {
+        /// Count one wake from an intent change or a synchronous publication during registration.
+        fn wake(self: Arc<Self>) { let _previous = self.0.fetch_add(1, Ordering::Relaxed); }
+    }
+
+    /// Under joined DMA polls, recheck intent only on first poll or an actual hint.
+    ///
+    /// # Errors
+    /// Returns an error on a lost wake, repeated idle intent checks or unverified readiness.
+    #[test]
+    fn radio_change_waiter_rechecks_after_registration_and_coalesces_bursts() -> Result<(), String> {
+        use super::bridge::intent::Notice;
+        let hint = Notice::new();
+        let counter = Arc::new(IntentWakes::default());
+        let waker = Waker::from(Arc::clone(&counter));
+        let mut cx = Context::from_waker(&waker);
+        let checks = AtomicUsize::new(0);
+        let generation = AtomicUsize::new(1);
+        let mut wait = pin!(hint.wait(|| {
+            if checks.fetch_add(1, Ordering::Relaxed) == 0 {
+                // A notification arriving inside the registration/recheck window
+                // must schedule another poll even if this observation is stale.
+                hint.notify();
+            }
+            generation.load(Ordering::Acquire) != 1
+        }));
+        check!(wait.as_mut().poll(&mut cx).is_pending());
+        check_eq!(counter.0.load(Ordering::Relaxed), 1);
+        for _ in 0..10_000_u32 {
+            check!(wait.as_mut().poll(&mut cx).is_pending());
+        }
+        check_eq!(checks.load(Ordering::Relaxed), 2);
+        for next in 2..=4 {
+            generation.store(next, Ordering::Release);
+            hint.notify();
+        }
+        check!(wait.as_mut().poll(&mut cx).is_ready());
+        check_eq!(checks.load(Ordering::Relaxed), 3);
+        // A newly installed waiter must see a change that predated its first poll.
+        ready(hint.wait(|| generation.load(Ordering::Acquire) != 1))?;
+        Ok(())
+    }
+
     /// Back stops real pending collection work without losing its revision-tagged final evidence.
     ///
     /// # Errors
@@ -1218,13 +1269,7 @@ mod tests {
             });
         };
         {
-            let cancelled = poll_fn(|_| {
-                if bridge::collection_cancelled(request.revision) {
-                    Poll::Ready(())
-                } else {
-                    Poll::Pending
-                }
-            });
+            let cancelled = bridge::wait(request.revision, true);
             let run = collection_flow::run(
                 &mut session,
                 epoch,
@@ -1235,14 +1280,18 @@ mod tests {
                 &emit,
             );
             let mut work = pin!(select(cancelled, run));
-            let mut cx = Context::from_waker(Waker::noop());
+            let counter = Arc::new(IntentWakes::default());
+            let waker = Waker::from(Arc::clone(&counter));
+            let mut cx = Context::from_waker(&waker);
             check!(work.as_mut().poll(&mut cx).is_pending());
             clock.0.store(3, Ordering::Relaxed);
             check!(shared.borrow_mut().input(Input::Back, 3).is_none());
             check!(shared.borrow().cancel_collection());
             check_eq!(shared.borrow().state().request, request);
+            let before = counter.0.load(Ordering::Relaxed);
             bridge::cancel_collection(request.revision);
             bridge::cancel_collection(request.revision);
+            check_eq!(counter.0.load(Ordering::Relaxed), before.strict_add(1));
             check!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Either::First(()))));
         }
         check_eq!(link.sent.len(), 4);
@@ -1265,7 +1314,16 @@ mod tests {
         let next = probe.input(Input::Back, 4).checked()?;
         check!(matches!(next.action, Action::Scan(true)));
         check!(next.revision != request.revision);
+        // An early stop remains authoritative for active work. A post-cleanup
+        // listener must ignore it and cannot replay the same Collect request.
+        ready(bridge::wait(request.revision, true))?;
+        let mut changed = pin!(bridge::wait(request.revision, false));
+        let mut cx = Context::from_waker(Waker::noop());
+        check!(changed.as_mut().poll(&mut cx).is_pending());
+        bridge::set_request(request);
+        check!(changed.as_mut().poll(&mut cx).is_pending());
         bridge::set_request(next);
+        check!(changed.as_mut().poll(&mut cx).is_ready());
         bridge::cancel_collection(next.revision);
         check!(
             !bridge::collection_cancelled(next.revision),

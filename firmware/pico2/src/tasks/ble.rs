@@ -9,6 +9,8 @@ use dashboard_pico2::maintenance;
 use embassy_rp::clocks;
 
 use crate::profiling;
+#[path = "intent.rs"]
+pub mod intent;
 #[path = "ble_error.rs"]
 /// Compact host-runner error formatting preserving HCI/decode distinctions.
 pub mod runner_error;
@@ -52,6 +54,8 @@ pub(crate) static PROGRESS: AtomicU32 = AtomicU32::new(0);
 pub(crate) static FATAL: AtomicBool = AtomicBool::new(false);
 /// Checked monotonic generation invalidating every session spanning flash parking.
 static PARK_GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Signal the active connection attempt or session after publishing a park generation.
+static PARK_CHANGED: intent::Notice = intent::Notice::new();
 /// PIO/DMA initialization completed enough to require DMA1 self-chain admission.
 static RADIO_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -137,7 +141,8 @@ async fn boundary(last_resume: &mut Option<Request>) {
         .load(Ordering::Relaxed)
         .checked_add(1)
         .expect("radio park identity exhausted");
-    PARK_GENERATION.store(generation, Ordering::Relaxed);
+    PARK_GENERATION.store(generation, Ordering::Release);
+    PARK_CHANGED.notify();
     while super::maintenance::command() == Some(MaintenanceCommand::Park(request)) {
         let timely = Instant::now()
             .as_millis()
@@ -152,12 +157,12 @@ async fn boundary(last_resume: &mut Option<Request>) {
     super::maintenance::acknowledge(MaintenanceCommand::Resume(request), Owner::Radio, bus_idle());
 }
 
-/// Waits until `generation` differs from the current radio park generation,
-/// polling each millisecond. This signals invalidation, not completed restoration.
+/// Waits until the current radio park generation differs from `generation`.
+/// A wake alone cannot establish invalidation or completed restoration.
 async fn wait_park(generation: u32) {
-    while PARK_GENERATION.load(Ordering::Relaxed) == generation {
-        Timer::after_millis(1).await;
-    }
+    PARK_CHANGED
+        .wait(|| PARK_GENERATION.load(Ordering::Acquire) != generation)
+        .await;
 }
 
 /// Participates in maintenance without starting a radio transfer. Never returns.

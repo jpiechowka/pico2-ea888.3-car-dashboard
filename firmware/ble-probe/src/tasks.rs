@@ -11,7 +11,7 @@ use dashboard_core::health::{Progress, ProgressMonitor};
 use dashboard_core::input_model::{DebouncedButton, DeferredButton, Gesture};
 use dashboard_pico2::panel::St7789Flusher;
 use dashboard_pico2::recovery_watchdog::RecoveryWatchdog;
-use dashboard_pico2::seesaw;
+use dashboard_pico2::{seesaw, supervision};
 use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::i2c::{Async as I2cAsync, I2c};
@@ -39,10 +39,7 @@ use crate::bridge::Control as UiInput;
 use crate::{bridge, maintenance, metrics, radio, ui};
 
 // CLIPPY-LOCAL P004 — The bus and host share one executor.
-#[expect(
-    clippy::future_not_send,
-    reason = "The CYW runner owns core0-local ioctl state"
-)]
+#[expect(clippy::future_not_send, reason = "The CYW runner owns core0-local ioctl state")]
 /// Runs the radio on the same core as its host stack.
 mod radio_owner {
     use super::{metrics, pin, poll_fn, radio};
@@ -266,7 +263,8 @@ pub(crate) static SUPERVISOR: Channel<CriticalSectionRawMutex, SupervisorResourc
 /// Returns the permanent core0 supervisor future with per-poll work accounting.
 pub(crate) fn probe_supervisor_task() -> impl Future<Output = !> { metrics::measure(0, probe_supervisor_task_run()) }
 
-/// Never returns. Takes the watchdog and RGB pins once and supervises every 50 ms.
+/// Never returns. Owns watchdog and RGB pins. Checks health every 50 ms and
+/// on maintenance requests. Early requests cannot advance routine feeds or LEDs.
 ///
 /// Requires encoder/UI/buttons/display and actual radio bus progress, with a
 /// 12-second host-start deadline. First failure records retained cause, latches
@@ -281,12 +279,15 @@ async fn probe_supervisor_task_run() -> ! {
     let mut red = Output::new(red_pin, Level::High);
     let mut green = Output::new(green_pin, Level::High);
     let mut blue = Output::new(blue_pin, Level::High);
-    let start = Instant::now().as_millis();
+    let mut deadline = Instant::now();
+    let start = deadline.as_millis();
     let mut monitor = ProgressMonitor::new(start, progress());
     let mut radio = Liveness::new(start);
     let mut failed = false;
     loop {
-        let now = Instant::now().as_millis();
+        let sample = Instant::now();
+        let periodic = supervision::periodic(sample, &mut deadline);
+        let now = sample.as_millis();
         let progress_result = monitor.observe(now, progress());
         let radio_alive = radio.observe(
             bridge::RADIO_PROGRESS.load(Ordering::Relaxed),
@@ -319,7 +320,8 @@ async fn probe_supervisor_task_run() -> ! {
             } else {
                 RecoveryCause::RadioStalled
             });
-            probe_log!(error,
+            probe_log!(
+                error,
                 "Probe watchdog recovery: progress_ok={} progress_fault={=str} radio_alive={} radio_ready={} \
                  radio_fatal={} display_fatal={} requested={}",
                 progress_result.is_ok(),
@@ -353,17 +355,19 @@ async fn probe_supervisor_task_run() -> ! {
                 probe_log!(error, "probe.flash health {=str}; watchdog recovery", error.label());
                 failed = true;
             }
-            if !failed && monitor.feeding_allowed() {
+            if periodic && !failed && monitor.feeding_allowed() {
                 watchdog.feed();
             }
         }
         // A rejected maintenance ticket must override activity on this sample,
         // even when normal progress passed at the start of the same iteration.
-        let [red_high, green_high, blue_high] = bridge::STATUS.levels(now, failed);
-        red.set_level(if red_high { Level::High } else { Level::Low });
-        green.set_level(if green_high { Level::High } else { Level::Low });
-        blue.set_level(if blue_high { Level::High } else { Level::Low });
-        Timer::after_millis(50).await;
+        if periodic || failed {
+            let [red_high, green_high, blue_high] = bridge::STATUS.levels(now, failed);
+            red.set_level(if red_high { Level::High } else { Level::Low });
+            green.set_level(if green_high { Level::High } else { Level::Low });
+            blue.set_level(if blue_high { Level::High } else { Level::Low });
+        }
+        supervision::wait(&maintenance::HEALTH_REQUEST, deadline, failed).await;
     }
 }
 

@@ -18,12 +18,102 @@
 #[path = "../../crates/dashboard-config/tests/support/checks.rs"]
 pub mod checks;
 
+/// Shared probe and dashboard request/health cadence, without GPIO or watchdog I/O.
+#[cfg(test)]
+#[path = "../../firmware/pico2/src/supervision.rs"]
+pub mod supervision;
+
 #[cfg(test)]
 mod tests {
     //! Check the deadline, progress counters or maintenance state against the recorded scenarios.
-    use dashboard_host_validation::health::{Fault, Progress, ProgressMonitor};
+    extern crate alloc;
+    use core::pin::pin;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::task::{Context, Waker};
 
+    use dashboard_host_validation::health::{Fault, Progress, ProgressMonitor};
+    use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+    use embassy_sync::channel::Channel;
+    use embassy_time::{Duration, Instant};
+
+    use self::alloc::sync::Arc;
+    use self::alloc::task::Wake;
     use super::checks::{Checked as _, check, check_eq};
+    use super::supervision;
+
+    /// Counts request wakes without advancing a timer or polling a second task.
+    #[derive(Default)]
+    struct Wakes(
+        /// Number of supervisor wakes requested since construction.
+        AtomicUsize,
+    );
+
+    impl Wake for Wakes {
+        /// Record one wake of the sole simulated supervisor.
+        fn wake(self: Arc<Self>) { let _previous = self.0.fetch_add(1, Ordering::Relaxed); }
+    }
+
+    /// Every Begin and End in a maximum capture wakes the waiter immediately without consuming the request.
+    ///
+    /// # Errors
+    /// Returns an error on a missing wake, unexpected dequeue, duplicate grant or wake on a terminal failure.
+    #[test]
+    fn maximum_capture_wakes_all_74_requests_and_failure_disables_the_hint() -> Result<(), String> {
+        let requests = Channel::<CriticalSectionRawMutex, u8, 1>::new();
+        let counter = Arc::new(Wakes::default());
+        let waker = Waker::from(Arc::clone(&counter));
+        let mut cx = Context::from_waker(&waker);
+        let deadline = Instant::now().saturating_add(Duration::from_secs(60));
+        for operation in 1..=74_u8 {
+            let mut waiting = pin!(supervision::wait(&requests, deadline, false));
+            check!(waiting.as_mut().poll(&mut cx).is_pending());
+            requests.try_send(operation).checked()?;
+            check!(requests.try_send(0).is_err());
+            check_eq!(counter.0.load(Ordering::Relaxed), usize::from(operation));
+            check!(waiting.as_mut().poll(&mut cx).is_ready());
+            check_eq!(requests.try_receive().checked()?, operation);
+        }
+        requests.try_send(75).checked()?;
+        let mut failed = pin!(supervision::wait(&requests, deadline, true));
+        check!(failed.as_mut().poll(&mut cx).is_pending());
+        check!(failed.as_mut().poll(&mut cx).is_pending());
+        let mut ready = pin!(supervision::wait(&requests, Instant::MIN, false));
+        check!(ready.as_mut().poll(&mut cx).is_ready());
+        check_eq!(requests.try_receive().checked()?, 75);
+        Ok(())
+    }
+
+    /// Early requests retain the 50 ms deadline. A delayed poll cannot cause a burst of overdue feeds.
+    ///
+    /// # Errors
+    /// Returns an error on drift, a lost simultaneous tick, duplicate feed opportunity or time wrap.
+    #[test]
+    fn maintenance_wakes_never_replace_the_periodic_health_deadline() -> Result<(), String> {
+        let mut deadline = Instant::MIN;
+        for (now, due, next) in [
+            (0, true, 50),
+            (1, false, 50),
+            (49, false, 50),
+            (50, true, 100),
+            (50, false, 100),
+            (104, true, 150),
+            (150, true, 200),
+            (499, true, 549),
+            (499, false, 549),
+        ] {
+            check_eq!(supervision::periodic(Instant::from_millis(now), &mut deadline), due);
+            check_eq!(deadline, Instant::from_millis(next));
+        }
+        check!(supervision::periodic(Instant::MAX, &mut deadline));
+        check_eq!(deadline, Instant::MAX);
+        let requests = Channel::<CriticalSectionRawMutex, u8, 1>::new();
+        let mut timer = pin!(supervision::wait(&requests, Instant::MIN, false));
+        let mut cx = Context::from_waker(Waker::noop());
+        check!(timer.as_mut().poll(&mut cx).is_pending());
+        check!(timer.as_mut().poll(&mut cx).is_ready());
+        check!(requests.is_empty());
+        Ok(())
+    }
 
     /// Returns synthetic active-display progress with all observed counters set
     /// to `sequence`, unchanged submission count and a pending transfer.

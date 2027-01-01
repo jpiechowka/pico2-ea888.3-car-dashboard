@@ -7,9 +7,10 @@ use dashboard_pico2::ble::runtime::Liveness;
 #[cfg(feature = "ble-obd")]
 use dashboard_pico2::health::reset::RecoveryCause;
 use dashboard_pico2::health::{MaintenanceTicket, Progress, ProgressMonitor};
+use dashboard_pico2::supervision;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Instant, Timer};
+use embassy_time::Instant;
 
 use super::COMPLETED_FRAMES;
 use crate::drivers::watchdog::RecoveryWatchdog;
@@ -96,7 +97,7 @@ fn progress() -> Progress {
 }
 
 #[embassy_executor::task]
-/// Owns `watchdog` indefinitely and checks progress every 50 ms of executor time.
+/// Owns `watchdog` indefinitely and checks progress on every request and at 50 ms intervals.
 ///
 /// A latched fault records retained evidence and stops feeding without releasing other owners.
 /// Maintenance gets one entry feed and no feed until validated end. Hardware reset still depends on the
@@ -105,11 +106,14 @@ fn progress() -> Progress {
 /// # Panics
 /// A pending unconsumed reply prevents handing a ticket back to the sole maintenance client.
 pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) -> ! {
-    let mut monitor = ProgressMonitor::new(Instant::now().as_millis(), progress());
+    let mut deadline = Instant::now();
+    let mut monitor = ProgressMonitor::new(deadline.as_millis(), progress());
     #[cfg(feature = "ble-obd")]
     let mut radio = Liveness::new(Instant::now().as_millis());
     loop {
-        let now = Instant::now().as_millis();
+        let sample = Instant::now();
+        let periodic = supervision::periodic(sample, &mut deadline);
+        let now = sample.as_millis();
         let current = progress();
         #[cfg(feature = "ble-obd")]
         if super::ble::FATAL.load(Ordering::Relaxed)
@@ -155,9 +159,9 @@ pub(crate) async fn recovery_task(mut watchdog: RecoveryWatchdog) -> ! {
             // This still depends on clk_ref and needs physical fault injection.
             future::pending::<()>().await;
         }
-        if monitor.feeding_allowed() {
+        if periodic && monitor.feeding_allowed() {
             watchdog.feed();
         }
-        Timer::after_millis(50).await;
+        supervision::wait(&REQUEST, deadline, false).await;
     }
 }

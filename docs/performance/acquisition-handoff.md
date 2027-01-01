@@ -22,6 +22,18 @@ only. Snapshot publication remains responsible for synchronization. When
 Studio merges older extrema on replay, a tied bound retains the older bit
 pattern, including signed zero. The current sample stays unchanged.
 
+After sample admission, expiry, warning commands and statistics resets, the
+[core 1 producer](../../firmware/pico2/src/tasks/acquisition.rs) checks the
+same identity as the completed snapshot. The origin, nonzero publication
+revision **and** cache-exhaustion diagnostics must match the last send before
+it can skip building a copy. Graph exhaustion alone can change this proof.
+The check runs outside the Watch lock and before entering the separate
+snapshot stack frame. Demo normally changes on every tick and goes straight
+to that frame. A missing proof always sends. Maintenance forces publication
+before the park acknowledgment, and the wired link still publishes separately.
+The [one-minute replay](../../host/tests/configured_acquisition.rs) checks
+the proof against every snapshot, including idle expiry and reset receipts.
+
 Rust callers can import the same types through `dashboard_core::acquisition`
 or `dashboard_core::measurements`. Use `sensors()` and `metadata()` to borrow
 the lanes. A mode change via `set_mode`, or merely requesting `sensors_mut()`
@@ -44,6 +56,17 @@ dwell uses admitted sample times; elapsed display time alone cannot activate or
 clear a warning. Clearing needs all four fresh cylinders at or above the shared
 clear threshold. Published masks keep the group warning and its cylinder-line
 popup coherent with the measurements. See [sample quality](../vehicle/sample-quality.md).
+
+The [configured warning producer](../../crates/dashboard-core/src/alarms/configured.rs)
+rebuilds the snoozed mask and packed cylinder memberships after evaluating
+inputs or applying a fresh command. An expiry pass visits only the set bits,
+clearing each at its exact deadline. With no set bits, there is no second
+warning-bank scan. A clock reversal or any new activation, including another
+ignition cylinder, interrupts all snoozes once before publication. Each
+activation still advances its own event serial up to the terminal watermark.
+The [warning regressions](../../host/tests/advanced_alarms.rs) check
+independent deadlines, partial acknowledgments, all 64 simultaneous rules
+and statistics reset without erasing warning history.
 
 Invalid and duplicate/regressed measurements are rejected per channel. One bad
 channel cannot prevent another valid channel from updating. Snapshot sequence
