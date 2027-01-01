@@ -51,21 +51,19 @@ pub(crate) async fn inspect<S>(
 where
     S: journal::Storage,
 {
-    let info = journal::inspect_slot(storage, slot).await.map_err(Error::Journal)?;
+    let (info, prefixes) = journal::inspect_slot_with_prefixes::<_, { capture::HEADER_BYTES }>(storage, slot)
+        .await
+        .map_err(Error::Journal)?;
     let mut selected: Option<journal::StoredCapture> = None;
     let mut unsupported = false;
     let mut malformed = false;
-    for &copy in info.copies() {
+    for (&copy, prefix) in info.copies().iter().zip(&prefixes) {
         match copy {
             Err(journal::CopyIssue::UnsupportedSchema(_)) => unsupported = true,
             Ok(meta) => {
-                let mut prefix = [0; capture::HEADER_BYTES];
                 let length = usize::try_from(meta.length).map_err(|_overflow| Error::Corrupt)?;
                 let wanted = length.min(prefix.len());
-                let header = prefix.get_mut(..wanted).ok_or(Error::Corrupt)?;
-                journal::read_prefix(storage, meta, header)
-                    .await
-                    .map_err(Error::Journal)?;
+                let header = prefix.get(..wanted).ok_or(Error::Corrupt)?;
                 match capture::check_header(header, length) {
                     Ok(()) => {
                         if selected.is_none_or(|old| meta.generation > old.generation) {

@@ -798,6 +798,30 @@ impl Completion {
     #[inline]
     pub const fn loaded(pages: usize) -> Self { Self::single(Outcome::Loaded { pages }) }
 
+    /// Returns the claimed page count for a Load reply, including invalid zero,
+    /// or None for any other outcome. The UI checks the returned payload separately.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::capture_ui::Completion;
+    /// assert_eq!(
+    ///     Completion::loaded(2).loaded_pages(),
+    ///     Some(2),
+    ///     "claimed count"
+    /// );
+    /// assert_eq!(Completion::reset().loaded_pages(), None, "no bytes to load");
+    /// ```
+    #[inline]
+    #[must_use = "compare claimed pages with validated payload pagination"]
+    pub const fn loaded_pages(&self) -> Option<usize> {
+        if let Outcome::Loaded { pages } = self.outcome {
+            Some(pages)
+        } else {
+            None
+        }
+    }
+
     /// Returns a save reply with `identity` from the verified bytes and journal
     /// `generation`. Zero fails admission and the maximum blocks ordinary replacement.
     ///

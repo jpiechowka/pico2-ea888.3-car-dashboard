@@ -48,7 +48,12 @@ mod tests {
             sink.revision(),
             reports,
             1234,
-            |report| events.push(report),
+            |entry| {
+                events.push(Event::Report {
+                    revision: entry.revision,
+                    report: entry.report,
+                });
+            },
             |failure| diagnostics.record(failure),
         );
         Ok((events, diagnostics))

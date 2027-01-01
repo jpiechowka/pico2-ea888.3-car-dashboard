@@ -1513,6 +1513,9 @@ fn saved_gatt(
 #[inline]
 #[must_use = "Use the page count to bound saved detail navigation."]
 pub fn saved_page_count(view: &capture::CaptureView<'_>) -> usize {
+    if let Some(pages) = view.known_pages() {
+        return pages.get();
+    }
     let mut lines = EvidenceLines::new(None);
     saved_details(view, &mut lines);
     lines.count.div_ceil(LINES).max(1)
@@ -2257,7 +2260,7 @@ mod tests {
         /// Identifies an injected target failure.
         type Error = &'static str;
 
-        /// Accepts `pixels` in order until the configured limit.
+        /// Accepts `pixels` in order until the configured limit. Returns unit on success.
         ///
         /// # Errors
         /// Fails on the first excess pixel, retaining earlier output.
@@ -2420,6 +2423,76 @@ mod tests {
             render_slots(&mut trace, &ui, ProbeDiagnostics::default()).checked()?;
             check_focus(&trace, 78, 29, selected)?;
             check_eq!(ui.input(Gesture::Turn(1), 2, context), None);
+        }
+        Ok(())
+    }
+
+    /// Saved capture pixels below the live header stay frozen across changed
+    /// diagnostics. Unknown work or memory must remain distinct from zero.
+    ///
+    /// # Errors
+    /// Returns an encoding, decode, drawing or diagnostics mismatch.
+    #[test]
+    fn saved_lease_reborrows_body_with_fresh_work_and_memory_headers() -> Result<(), Message> {
+        let build = capture::BuildIdentity {
+            source_digest: [0; 32],
+            source_identity_available: false,
+            cpu_hz: 150_000_000,
+            spi_hz: 37_500_000,
+            profile: capture::BuildProfile::Stock,
+        };
+        let mut bytes = [0; 8192];
+        let mut codec = capture::Decoder::new();
+        let len = codec.encode(&probe(), build, 10, &mut bytes).checked()?;
+        let mut saved = capture::SavedLease::new(&mut codec, &mut bytes);
+        check!(saved.admit(len).checked()? > 1);
+        let empty = MemoryUse { used: 0, total: 0x8000 };
+        let invalid = MemoryUse {
+            used: 0x8001,
+            total: 0x8000,
+        };
+        let unknown = ProbeDiagnostics::default();
+        let zero = ProbeDiagnostics {
+            work: [Some(0), Some(0)],
+            ram: Some(empty),
+            stacks: [Some(empty); 2],
+            ..unknown
+        };
+        let measured = ProbeDiagnostics {
+            work: [Some(1000), Some(891)],
+            ram: Some(MemoryUse {
+                used: 401_280,
+                total: 0x0008_0000,
+            }),
+            stacks: [
+                Some(MemoryUse {
+                    used: 8192,
+                    total: 0x8000,
+                }),
+                None,
+            ],
+            ..unknown
+        };
+        let rejected = ProbeDiagnostics {
+            work: [Some(1001), Some(u16::MAX)],
+            ram: Some(invalid),
+            stacks: [Some(invalid); 2],
+            ..unknown
+        };
+        let mut reference = Trace::default();
+        render_saved(&mut reference, &saved.view().checked()?, 0, 0, unknown).checked()?;
+        for live in [zero, measured, rejected, unknown] {
+            let mut observed = Trace::default();
+            render_saved(&mut observed, &saved.view().checked()?, 0, 0, live).checked()?;
+            check_eq!(observed.pixels == reference.pixels, live == unknown || live == rejected);
+            let frozen = |pixel: &&Pixel<Rgb565>| !(25_i32..47_i32).contains(&pixel.0.y);
+            check!(
+                observed
+                    .pixels
+                    .iter()
+                    .filter(frozen)
+                    .eq(reference.pixels.iter().filter(frozen))
+            );
         }
         Ok(())
     }

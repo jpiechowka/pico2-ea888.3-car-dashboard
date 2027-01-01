@@ -7,21 +7,23 @@ use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(test)]
 use dashboard_core::discovery::ErrorLatch;
 use dashboard_core::discovery::{
-    Action,
-    AdFields,
+    Advertisement,
     Event,
     FaultLatch,
     Input,
     Probe,
     ProbeActivity,
-    ReportKind,
     Request,
+    capture,
     capture_ui as cap,
     evidence_lost,
     inspection_failed,
 };
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+
+use crate::capture_reply::Mailbox;
+use crate::reports::ScanReport;
 
 /// Nine fault-category bits retained independently from activity publication.
 const ERRORS: u32 = 0x0001_FF00;
@@ -39,20 +41,32 @@ pub(crate) use dashboard_core::discovery::Fault;
 /// Applies `change` to the latest observed value in `word`. Retries after a racing
 /// update or spurious failure, so `change` must have no side effects.
 ///
+/// Returning None commits no write and linearizes at the last observation.
 /// The word contains the complete observation. It never publishes data through another location.
 pub(crate) fn update_word<Change>(
     word: &AtomicU32,
     change: Change,
 ) where
-    Change: Fn(u32) -> u32,
+    Change: Fn(u32) -> Option<u32>,
 {
     let mut current = word.load(Ordering::Relaxed);
-    loop {
-        match word.compare_exchange_weak(current, change(current), Ordering::Relaxed, Ordering::Relaxed) {
+    while let Some(next) = change(current) {
+        match word.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => break,
             Err(observed) => current = observed,
         }
     }
+}
+
+/// Returns the next packed `word` for `activity` or None when already current.
+/// Only the sole UI activity writer may use this shortcut. Fault latches and
+/// recovery keep their unconditional atomic updates.
+fn activity_change(
+    word: u32,
+    activity: ProbeActivity,
+) -> Option<u32> {
+    let updated = (word & (ERRORS | FIRST)) | u32::from(activity.code());
+    (updated != word).then_some(updated)
 }
 
 /// Atomic phase/activity/fault word read by the sole RGB supervisor.
@@ -81,7 +95,7 @@ impl Status {
         let code = bit.trailing_zeros().strict_add(1);
         update_word(&self.word, |word| {
             let first = if word & FIRST == 0 { code << 20_u32 } else { 0 };
-            word | (bit << 8_u32) | first
+            Some(word | (bit << 8_u32) | first)
         });
     }
 
@@ -144,6 +158,22 @@ impl Status {
         }
     }
 
+    /// Receives at most one capacity of `channel` in FIFO order after input
+    /// publication. Each report belongs to one generation of the live `model`.
+    /// No lock spans parsing or fault publication.
+    pub(crate) fn drain_reports<const N: usize>(
+        &self,
+        model: &mut Probe,
+        channel: &Channel<CriticalSectionRawMutex, ScanReport, N>,
+    ) {
+        for _ in 0..N {
+            let Ok(entry) = channel.try_receive() else {
+                break;
+            };
+            self.observe_report(model, entry.revision, &entry.report);
+        }
+    }
+
     /// Applies `message` to `model`, rejecting stale generations before examining payloads.
     ///
     /// The caller can lend a queued event or hand off an owned row. Only admitted
@@ -169,12 +199,9 @@ impl Status {
         if event.revision() != model.state().request.revision {
             return;
         }
-        if matches!(event, Event::Report { report, revision: _ }
-            if model.state().request.action == Action::Scan(true)
-            && report.kind != ReportKind::Other
-            && (report.data.truncated || AdFields::new(report.data.as_slice()).any(|field| field.is_err())))
-        {
-            self.record(Fault::Advertisement);
+        if let Event::Report { report, revision } = *event {
+            self.observe_report(model, revision, &report);
+            return;
         }
         // Retain only terminal flags across model admission, not another full
         // inventory/report event and its owned evidence payload.
@@ -202,6 +229,21 @@ impl Status {
         if enumeration_ended && model.state().request.action.peer().is_some() && !model.state().inspection.complete {
             self.record(Fault::Probe);
         }
+    }
+
+    /// Checks `revision` before reading the bounded `report`. Latch malformed
+    /// advertising data before any resulting capacity fault in `model`.
+    fn observe_report(
+        &self,
+        model: &mut Probe,
+        revision: u32,
+        report: &Advertisement,
+    ) {
+        if revision != model.state().request.revision {
+            return;
+        }
+        model.scan_report(revision, report, Some(&|| self.record(Fault::Advertisement)));
+        self.observe_probe(model);
     }
 
     /// Latches errors and bounded-capacity omissions already represented by `model`;
@@ -256,6 +298,64 @@ impl Status {
         let action = ui.tick(now_ms);
         self.observe_capture(ui);
         action
+    }
+
+    /// Returns any payload from `mailbox` to `lease`, even for stale replies.
+    /// Only a matching visible Load completed by `ui` may admit bytes for browsing.
+    ///
+    /// A stale reply without bytes cannot revoke an unrelated saved view.
+    /// Returns the reply before decoding. A malformed reply, missing buffer or
+    /// rejected payload latches a storage fault and retains the pending fence.
+    /// A valid failed-operation reply still releases the owner normally.
+    ///
+    /// # Panics
+    /// Receiving two byte leases or returning a second unacknowledged envelope
+    /// violates exclusive storage ownership.
+    pub(crate) fn receive_capture(
+        &self,
+        ui: &mut cap::CaptureUi,
+        lease: &mut capture::SavedLease<'static>,
+        mailbox: &Mailbox,
+    ) {
+        let mut load = None;
+        let consumed = mailbox.consume(|reply| {
+            if reply.buffer.is_none() && ui.pending() != Some(reply.id) {
+                return;
+            }
+            let (_, bytes) = lease.parts();
+            let returned_payload = reply.buffer.is_some();
+            if let Some(returned) = reply.buffer.take() {
+                assert!(bytes.is_none(), "storage returned a second byte lease");
+                *bytes = Some(returned);
+            }
+            if bytes.is_none() {
+                // Reset never takes a buffer. Every other operation must return it.
+                self.record(Fault::Storage);
+                return;
+            }
+            if ui.pending() == Some(reply.id)
+                && ui.screen() == cap::Screen::Busy(cap::Operation::Load)
+                && let Some(pages) = reply.completion.loaded_pages()
+            {
+                if returned_payload && pages > 0 {
+                    // Copy only the scalar claim. Return the large directory
+                    // envelope immediately, before decoding these bytes.
+                    load = Some((reply.id, reply.length, pages));
+                } else {
+                    self.record(Fault::Storage);
+                }
+            } else {
+                self.capture_complete(ui, reply.id, &reply.completion);
+            }
+        });
+        if consumed && let Some((id, length, pages)) = load {
+            if lease.admit(length) == Ok(pages) {
+                self.capture_complete(ui, id, &cap::Completion::loaded(pages));
+            } else {
+                lease.dismiss();
+                self.record(Fault::Storage);
+            }
+        }
     }
 
     /// Applies `completion` only if `id` still matches the pending request in
@@ -334,9 +434,9 @@ impl Status {
         model: &Probe,
         ui: &cap::CaptureUi,
     ) {
-        let activity = u32::from(ProbeActivity::capture(model, ui).code());
+        let activity = ProbeActivity::capture(model, ui);
         // No associated non-atomic data is read by the consumer.
-        update_word(&self.word, |word| (word & (ERRORS | FIRST)) | activity);
+        update_word(&self.word, |word| activity_change(word, activity));
     }
 
     /// Electrical high levels for PIM715 R/G/B (active low), sampled at 50 ms.
@@ -378,4 +478,38 @@ impl Status {
     #[cfg(test)]
     /// Returns the legacy coarse category of the same atomic fault snapshot.
     pub(crate) fn error_latch(&self) -> ErrorLatch { self.fault_latch().category() }
+}
+
+#[cfg(test)]
+/// Exercise the activity transition before the atomic compare/exchange loop.
+mod tests {
+    use super::{FaultLatch, ProbeActivity, activity_change, decode_faults};
+
+    /// Each valid mask and first cause survives all six activity transitions.
+    /// Exactly equal activity produces no write candidate.
+    ///
+    /// # Panics
+    /// Fails for a missing transition, a needless write or a changed fault.
+    #[test]
+    fn activity_only_writes_a_changed_code_for_every_coherent_fault_latch() {
+        for mask in 0_u16..=0x1FF {
+            for first in 0_u8..=9 {
+                let Some(latch) = FaultLatch::from_parts(mask, first) else {
+                    continue;
+                };
+                let faults = (u32::from(mask) << 8_u32) | (u32::from(first) << 20_u32);
+                for old in 0_u8..=5 {
+                    let word = faults | u32::from(old);
+                    assert_eq!(decode_faults(word), Some(latch));
+                    for new in 0_u8..=5 {
+                        let change = activity_change(word, ProbeActivity::from_code(new));
+                        assert_eq!(change.is_none(), new == old);
+                        let observed = change.unwrap_or(word);
+                        assert_eq!(decode_faults(observed), Some(latch));
+                        assert_eq!(observed.to_le_bytes()[0], new);
+                    }
+                }
+            }
+        }
+    }
 }

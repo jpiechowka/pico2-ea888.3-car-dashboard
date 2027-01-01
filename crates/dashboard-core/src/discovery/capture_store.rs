@@ -769,7 +769,9 @@ where
 }
 
 /// Returns whether admitted `capture`'s payload CRC matches flash read through exclusive `storage`, using
-/// `page` scratch. Copies up to one page of payload into zeroed `prefix` scratch,
+/// `page` scratch.
+///
+/// Copies up to one page of payload into zeroed `prefix` scratch,
 /// which stays untrusted unless the complete CRC matches.
 ///
 /// Metadata must already be bounded by header admission. Propagates read errors; cancellation affects
@@ -803,7 +805,10 @@ where
         let payload = page.get(..count).ok_or(Error::InvalidLength)?;
         if offset == 0 && !prefix.is_empty() {
             let retained = count.min(prefix.len());
-            prefix.split_at_mut(retained).0.copy_from_slice(payload.split_at(retained).0);
+            prefix
+                .split_at_mut(retained)
+                .0
+                .copy_from_slice(payload.split_at(retained).0);
         }
         crc = crc_update(crc, payload);
     }
@@ -882,7 +887,9 @@ pub async fn inspect_slot<S>(
 where
     S: Storage,
 {
-    inspect_slot_with_prefixes::<S, 0>(storage, slot).await.map(|(info, _empty)| info)
+    inspect_slot_with_prefixes::<S, 0>(storage, slot)
+        .await
+        .map(|(info, _empty)| info)
 }
 
 /// Inspects both copies of zero-based `slot` through exclusive `storage` and

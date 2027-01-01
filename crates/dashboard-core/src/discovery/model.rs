@@ -1254,8 +1254,8 @@ impl Probe {
             return;
         }
         match *event {
-            Event::Report { report, revision: _ } if self.state.request.action == Action::Scan(true) => {
-                self.state.catalog.observe_ref(&report);
+            Event::Report { report, revision } => {
+                self.scan_report(revision, &report, None);
             }
             Event::State {
                 phase,
@@ -1322,8 +1322,7 @@ impl Probe {
             } if self.state.request.action.peer().is_some() => {
                 self.finish_inspection(at_ms, cleanup_complete, disconnect_reason);
             }
-            Event::Report { revision: _, report: _ }
-            | Event::Item { revision: _, item: _ }
+            Event::Item { revision: _, item: _ }
             | Event::Complete {
                 revision: _,
                 limited: _,
@@ -1342,6 +1341,38 @@ impl Probe {
                 cleanup_complete: _,
                 disconnect_reason: _,
             } => {}
+        }
+    }
+
+    /// Admits a borrowed `report` only during an enabled scan for `revision`.
+    ///
+    /// A supplied `invalid` callback observes malformed framing before catalogue
+    /// changes. Unsupported reports and stale generations have no effects.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashboard_core::discovery::{Advertisement, Peer, Probe, ReportKind};
+    /// let mut probe = Probe::new();
+    /// let peer = Peer {
+    ///     address: [1; 6],
+    ///     random: false,
+    /// };
+    /// let frame = Advertisement::new(peer, ReportKind::Connectable, -20, &[], 0);
+    /// probe.scan_report(0, &frame, None);
+    /// assert!(probe.selected_device().is_none(), "late report");
+    /// probe.scan_report(1, &frame, None);
+    /// assert!(probe.selected_device().is_some(), "current scan");
+    /// ```
+    #[inline]
+    pub fn scan_report(
+        &mut self,
+        revision: u32,
+        report: &Advertisement,
+        invalid: Option<&dyn Fn()>,
+    ) {
+        if self.state.request.revision == revision && self.state.request.action == Action::Scan(true) {
+            self.state.catalog.observe_checked(report, invalid);
         }
     }
 }

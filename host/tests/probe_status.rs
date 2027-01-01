@@ -15,6 +15,8 @@
 
 #[path = "../../firmware/ble-probe/src/report_delivery.rs"]
 pub mod bridge;
+#[path = "../../firmware/ble-probe/src/capture_reply.rs"]
+pub mod capture_reply;
 #[path = "../../firmware/ble-probe/src/reports.rs"]
 pub mod reports;
 #[path = "../../firmware/ble-probe/src/status.rs"]
@@ -39,6 +41,7 @@ mod tests {
 
     use self::alloc::sync::Arc;
     use super::bridge;
+    use super::reports::ScanReport;
     use super::status::Status;
 
     /// Publishes `model` with a fresh live capture UI into `status`.
@@ -218,6 +221,172 @@ mod tests {
         Ok(())
     }
 
+    /// Encodes one synthetic peer into `bytes` and returns the payload length
+    /// and validated saved page count claimed by a successful Load.
+    ///
+    /// # Errors
+    /// Returns any fixture encoding, range or decoding failure.
+    fn encode_advertisement(bytes: &mut [u8]) -> Result<(usize, usize), String> {
+        let mut state = Probe::new();
+        state.state_mut().catalog.observe(Advertisement::new(
+            Peer {
+                address: [1; 6],
+                random: false,
+            },
+            ReportKind::Connectable,
+            -20,
+            &[],
+            0,
+        ));
+        let build = capture::BuildIdentity {
+            source_digest: [0; 32],
+            source_identity_available: false,
+            cpu_hz: 150_000_000,
+            spi_hz: 37_500_000,
+            profile: capture::BuildProfile::Stock,
+        };
+        let mut scratch = capture::Decoder::new();
+        let length = scratch.encode(&state, build, 10, bytes).checked()?;
+        let pages = saved_page_count(&scratch.decode(bytes.get(..length).checked()?).checked()?);
+        Ok((length, pages))
+    }
+
+    /// Publishes an old bufferless Reset `reply` to `mailbox` after a successful load.
+    ///
+    /// # Errors
+    /// Returns an error if `status` changes the visible `captures` screen,
+    /// revokes the existing `lease`, records a fault or retains the envelope.
+    fn late_reset_after_load(
+        reply: &'static mut super::capture_reply::Reply,
+        mailbox: &super::capture_reply::Mailbox,
+        status: &Status,
+        captures: &mut cap::CaptureUi,
+        lease: &mut capture::SavedLease<'static>,
+    ) -> Result<(), String> {
+        use core::pin::pin;
+        use core::task::{Context, Waker};
+        check_eq!(captures.screen(), cap::Screen::Saved);
+        check_eq!(lease.view().checked()?.metadata().captured_at_ms, 10);
+        reply.id = 1;
+        reply.length = 0;
+        reply.completion = cap::Completion::reset();
+        check!(reply.buffer.is_none());
+        let mut delayed = pin!(mailbox.publish(reply));
+        let mut cx = Context::from_waker(Waker::noop());
+        check!(delayed.as_mut().poll(&mut cx).is_pending());
+        status.receive_capture(captures, lease, mailbox);
+        check!(delayed.as_mut().poll(&mut cx).is_ready());
+        check_eq!(captures.screen(), cap::Screen::Saved);
+        check_eq!(lease.view().checked()?.metadata().captured_at_ms, 10);
+        check_eq!(status.fault_latch(), FaultLatch::EMPTY);
+        Ok(())
+    }
+
+    /// Exercise the UI's actual byte return path under stale, late, malformed
+    /// and failed replies. Only a current visible validated load may be rendered.
+    ///
+    /// # Errors
+    /// Reports lost ownership, wrong fault class or stale saved-page admission.
+    #[test]
+    fn storage_reply_requires_a_visible_matching_validated_load() -> Result<(), String> {
+        use core::pin::pin;
+        use core::task::{Context, Poll, Waker};
+
+        use super::capture_reply::{Mailbox, Reply};
+        for scenario in [
+            "valid",
+            "stale",
+            "hidden",
+            "expired",
+            "corrupt",
+            "missing",
+            "malformed",
+            "wrong-count",
+            "short",
+            "oversized",
+            "failed",
+        ] {
+            let status = Status::new();
+            let mut captures = cap::CaptureUi::new();
+            let context = cap::Context {
+                revision: 1,
+                save: cap::SaveAvailability::NoPeer,
+            };
+            check_eq!(
+                captures.input(cap::Input::XHold, 0, context),
+                Some(cap::Action::Refresh { id: 1 })
+            );
+            check!(captures.complete(
+                1,
+                cap::Completion::listed([cap::Slot::Saved { generation: 1 }; 4], [None; 4])
+            ));
+            check_eq!(
+                captures.input(cap::Input::Click, 1, context),
+                Some(cap::Action::Load { id: 2, slot: 0 })
+            );
+            if scenario == "hidden" {
+                check_eq!(captures.input(cap::Input::Back, 2, context), None);
+            }
+            if scenario == "expired" {
+                status.check_owner(&mut captures, cap::OPERATION_TIMEOUT_MS.saturating_add(1));
+            }
+            let bytes = Box::leak(Box::new([0; capture_store::PAYLOAD_MAX]));
+            let (length, pages) = encode_advertisement(bytes)?;
+            let mut lease = capture::SavedLease::new(Box::leak(Box::new(capture::Decoder::new())), bytes);
+            let returning = lease.parts().1.take().checked()?;
+            if scenario == "corrupt" {
+                *returning.first_mut().checked()? ^= 1;
+            }
+            let mailbox = Mailbox::new();
+            let reply = Box::leak(Box::new(Reply::new()));
+            reply.id = if scenario == "stale" { 3 } else { 2 };
+            reply.length = match scenario {
+                "short" => length.checked_sub(1).checked()?,
+                "oversized" => usize::MAX,
+                _ => length,
+            };
+            reply.completion = match scenario {
+                "failed" => cap::Completion::failed(cap::UiError::Storage),
+                "malformed" => cap::Completion::loaded(0),
+                "wrong-count" => cap::Completion::loaded(pages.checked_add(1).checked()?),
+                _ => cap::Completion::loaded(pages),
+            };
+            reply.buffer = (scenario != "missing").then_some(returning);
+            let mut send = pin!(mailbox.publish(reply));
+            let mut cx = Context::from_waker(Waker::noop());
+            check!(send.as_mut().poll(&mut cx).is_pending());
+            status.receive_capture(&mut captures, &mut lease, &mailbox);
+            let Poll::Ready(returned) = send.as_mut().poll(&mut cx) else {
+                return Err("unreturned envelope".into());
+            };
+            check!(returned.buffer.is_none());
+            status.receive_capture(&mut captures, &mut lease, &mailbox);
+            if scenario == "valid" {
+                late_reset_after_load(returned, &mailbox, &status, &mut captures, &mut lease)?;
+            }
+            check_eq!(lease.view().is_some(), scenario == "valid", "{scenario}");
+            check_eq!(lease.parts().1.is_some(), scenario != "missing", "{scenario}");
+            check_eq!(
+                captures.screen() == cap::Screen::Saved,
+                scenario == "valid",
+                "{scenario}"
+            );
+            check_eq!(
+                captures.pending().is_some(),
+                matches!(
+                    scenario,
+                    "stale" | "malformed" | "corrupt" | "missing" | "wrong-count" | "short" | "oversized"
+                ),
+                "{scenario}"
+            );
+            check_eq!(
+                status.fault_latch() == FaultLatch::EMPTY,
+                matches!(scenario, "valid" | "stale" | "hidden")
+            );
+        }
+        Ok(())
+    }
+
     /// Scanning energizes only blue under the board's active-low electrical convention.
     ///
     /// # Errors
@@ -265,7 +434,7 @@ mod tests {
     fn scan_delivery_preserves_recovery_and_malformed_prefixes() -> Result<(), String> {
         use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
         use embassy_sync::channel::Channel;
-        let queue: Channel<CriticalSectionRawMutex, Event, 5> = Channel::new();
+        let queue: Channel<CriticalSectionRawMutex, ScanReport, 5> = Channel::new();
         let status = Status::new();
         let mut model = Probe::new();
         let peer = Peer {
@@ -274,7 +443,7 @@ mod tests {
         };
         let mixed = [1, 9, 2, 8, b'S', 2, 9, b'C', 2, 9, b'D', 8, 1];
         let send = |revision, kind, at_ms, data: &[u8]| {
-            queue.try_send(Event::Report {
+            queue.try_send(ScanReport {
                 revision,
                 report: Advertisement::new(peer, kind, -40, data, at_ms),
             })
@@ -284,7 +453,7 @@ mod tests {
         send(1, ReportKind::ScanResponse, 3, &[2, 8, b'R']).checked()?;
         send(1, ReportKind::Connectable, 4, &[0, 0xFF]).checked()?;
         send(1, ReportKind::Connectable, 1, &[2, 9, b'O']).checked()?;
-        status.drain::<false, false, _>(&mut model, &queue);
+        status.drain_reports(&mut model, &queue);
         let device = model.selected_device().checked()?;
         check_eq!(device.name(), "C");
         check_eq!(device.reports, 3);
@@ -293,16 +462,67 @@ mod tests {
         let active = status.input(&mut model, Input::Recover, 10).checked()?.revision;
         send(1, ReportKind::Connectable, 11, &mixed).checked()?;
         send(active, ReportKind::ScanResponse, 12, &[0, 0xFF]).checked()?;
-        status.drain::<false, false, _>(&mut model, &queue);
+        status.drain_reports(&mut model, &queue);
         check!(model.selected_device().is_none());
         check_eq!(status.fault_latch(), FaultLatch::EMPTY);
         let paused = status.input(&mut model, Input::Back, 13).checked()?.revision;
         send(active, ReportKind::Connectable, 14, &mixed).checked()?;
         send(paused, ReportKind::Connectable, 15, &mixed).checked()?;
-        status.drain::<false, false, _>(&mut model, &queue);
+        status.drain_reports(&mut model, &queue);
         check_eq!(status.fault_latch(), FaultLatch::EMPTY);
         check!(model.selected_device().is_none());
         check!(queue.is_empty());
+        Ok(())
+    }
+
+    /// Verify two full-width queue drains, exact peer order, address-type separation
+    /// and malformed scan priority over catalogue overflow.
+    ///
+    /// # Errors
+    /// Returns an error for a changed peer, lost raw data, missing overflow or incorrect first cause.
+    #[test]
+    fn narrow_scan_queue_preserves_fifo_and_latches_first_cause_at_capacity() -> Result<(), String> {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use embassy_sync::channel::Channel;
+        let queue: Channel<CriticalSectionRawMutex, ScanReport, 32> = Channel::new();
+        let status = Status::new();
+        let mut model = Probe::new();
+        for base in [0_u8, 32] {
+            for ordinal in 0_u8..32 {
+                let id = base.checked_add(ordinal).checked()?;
+                let peer = Peer {
+                    address: [id >> 1_u32; 6],
+                    random: id & 1 != 0,
+                };
+                let mut packet = [2, 9, id, 0];
+                if id == 48 {
+                    packet[3] = 9;
+                }
+                queue
+                    .try_send(ScanReport {
+                        revision: 1,
+                        report: Advertisement::new(peer, ReportKind::Connectable, -40, &packet, u64::from(id)),
+                    })
+                    .checked()?;
+            }
+            check_eq!(queue.len(), 32);
+            status.drain_reports(&mut model, &queue);
+            check!(queue.is_empty());
+        }
+        check_eq!(model.state().catalog.devices().len(), 48);
+        for (index, device) in model.state().catalog.devices().iter().enumerate() {
+            let id = u8::try_from(index).checked()?;
+            check_eq!(device.peer.address, [id >> 1_u32; 6]);
+            check_eq!(device.peer.random, id & 1 != 0);
+            check_eq!(device.advertisement.as_slice(), &[2, 9, id, 0]);
+            check_eq!(device.cached_name.checked()?.data.as_slice(), &[id]);
+        }
+        check_eq!(model.state().catalog.overflow_reports(), 16);
+        check_eq!(status.fault_latch().first(), Some(Fault::Advertisement));
+        check_eq!(
+            status.fault_latch().bits(),
+            Fault::Advertisement.bit() | Fault::Capacity.bit()
+        );
         Ok(())
     }
 
@@ -2303,7 +2523,7 @@ mod tests {
         sink.set_revision(Some(14));
         sink.on_adv_report_data(LeAdvReports::from_hci_bytes_complete(&data).checked()?);
         check!(
-            matches!(bridge::REPORTS.try_receive(), Ok(Event::Report {revision: 14,report}) if report.data.as_slice() == [2,1,6])
+            matches!(bridge::REPORTS.try_receive(), Ok(ScanReport {revision: 14,report}) if report.data.as_slice() == [2,1,6])
         );
         sink.on_adv_report_data(LeAdvReports::from_hci_bytes_complete(&[1, 0]).checked()?);
         let counters = bridge::SCAN_DIAGNOSTICS.lock(|cell| cell.get());
@@ -2323,7 +2543,9 @@ mod tests {
     #[test]
     fn actual_report_channel_overflow_relatches_after_clear_with_a_saturated_counter() -> Result<(), String> {
         use core::sync::atomic::Ordering;
-        let report = Event::Report {
+        check_eq!(bridge::REPORTS.capacity(), 32);
+        check!(size_of::<ScanReport>() < size_of::<Event>());
+        let report = ScanReport {
             revision: 1,
             report: Advertisement::new(
                 Peer {

@@ -17,6 +17,7 @@
 //! );
 //! ```
 use core::fmt;
+use core::num::NonZeroUsize;
 
 use super::capture_store::{PAYLOAD_MAX, crc32};
 use super::names::{NameSource, ObservedName};
@@ -728,8 +729,13 @@ pub struct CaptureView<'capture> {
     records: &'capture [u8],
     /// Record counts in service/characteristic/descriptor/value order.
     counts: [u16; 4],
+    /// Only set when reborrowing a previously validated, unchanged UI byte lease.
+    pages: Option<NonZeroUsize>,
 }
 impl<'capture> CaptureView<'capture> {
+    /// Returns the page count of this exact UI lease or None for uncached decodes.
+    pub(super) const fn known_pages(&self) -> Option<NonZeroUsize> { self.pages }
+
     /// Returns `self`'s admitted frozen metadata by reference.
     ///
     /// # Examples
@@ -995,6 +1001,196 @@ impl Decoder {
     }
 }
 
+/// A checked index may only be used while both the bytes and decoder are exclusively held.
+struct SavedIndex {
+    /// Byte offset of the ordered record suffix, possibly the end of the payload.
+    start: usize,
+    /// Exclusive payload end in bytes, excluding unused storage.
+    end: usize,
+    /// Admitted service, characteristic, descriptor and standard read counts.
+    counts: [u16; 4],
+    /// Cached number of ten-row evidence pages, including the final partial page.
+    pages: NonZeroUsize,
+}
+
+/// One reusable UI decoder with an optional exclusive payload buffer. Mutable
+/// access revokes the index before either resource can be changed or transferred.
+///
+/// # Examples
+///
+/// ```rust
+/// use dashboard_core::discovery::capture::{Decoder, SavedLease};
+/// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+/// let mut bytes = [0; PAYLOAD_MAX];
+/// let mut decoder = Decoder::new();
+/// let saved = SavedLease::new(&mut decoder, &mut bytes);
+/// assert!(saved.view().is_none(), "new bytes require admission");
+/// ```
+pub struct SavedLease<'owner> {
+    /// Reused resident metadata, never copied into this index.
+    decoder: &'owner mut Decoder,
+    /// Some while held by the UI and None while held by the journal.
+    bytes: Option<&'owner mut [u8; PAYLOAD_MAX]>,
+    /// Valid only between a successful admission and the next dismissal or mutable access.
+    index: Option<SavedIndex>,
+}
+
+impl<'owner> SavedLease<'owner> {
+    /// Exclusively borrows `decoder` and `bytes` without assuming that either is valid.
+    /// Returns an owner with no admitted view.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{Decoder, SavedLease};
+    /// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+    /// let mut bytes = [0; PAYLOAD_MAX];
+    /// let mut decoder = Decoder::new();
+    /// let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+    /// assert!(saved.parts().1.is_some(), "UI owns the buffer");
+    /// ```
+    #[inline]
+    #[must_use = "retain the exclusive decoder and payload owner"]
+    pub const fn new(
+        decoder: &'owner mut Decoder,
+        bytes: &'owner mut [u8; PAYLOAD_MAX],
+    ) -> Self {
+        Self {
+            decoder,
+            bytes: Some(bytes),
+            index: None,
+        }
+    }
+
+    /// Revokes the saved view and returns the mutable decoder and optional buffer
+    /// slot. Taking the bytes transfers exclusive ownership until they are restored.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{Decoder, SavedLease};
+    /// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+    /// let mut bytes = [0; PAYLOAD_MAX];
+    /// let mut decoder = Decoder::new();
+    /// let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+    /// let loan = saved.parts().1.take();
+    /// assert!(saved.parts().1.is_none(), "exclusive loan");
+    /// *saved.parts().1 = loan;
+    /// assert!(saved.view().is_none(), "return requires fresh admission");
+    /// ```
+    #[inline]
+    pub const fn parts(&mut self) -> (&mut Decoder, &mut Option<&'owner mut [u8; PAYLOAD_MAX]>) {
+        self.dismiss();
+        (self.decoder, &mut self.bytes)
+    }
+
+    /// Invalidates the previous index, validates the first `length` bytes of the
+    /// current lease, and retains offsets, counts and pagination on success.
+    ///
+    /// Returns the nonzero page count for comparison with the storage reply.
+    ///
+    /// # Errors
+    /// Missing bytes, an overlong payload, any full decoder error or invalid
+    /// pagination leaves no view, including after a prior successful admission.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{CaptureError, Decoder, SavedLease};
+    /// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+    /// let mut bytes = [0; PAYLOAD_MAX];
+    /// let mut decoder = Decoder::new();
+    /// let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+    /// assert_eq!(
+    ///     saved.admit(0),
+    ///     Err(CaptureError::Truncated),
+    ///     "missing header"
+    /// );
+    /// ```
+    #[inline]
+    pub fn admit(
+        &mut self,
+        length: usize,
+    ) -> Result<usize, CaptureError> {
+        self.dismiss();
+        let payload = self
+            .bytes
+            .as_deref()
+            .ok_or(CaptureError::InvalidState)?
+            .get(..length)
+            .ok_or(CaptureError::TooLarge)?;
+        let view = self.decoder.decode(payload)?;
+        let pages = NonZeroUsize::new(super::saved_page_count(&view)).ok_or(CaptureError::InvalidState)?;
+        self.index = Some(SavedIndex {
+            start: length.checked_sub(view.records.len()).ok_or(CaptureError::Truncated)?,
+            end: length,
+            counts: view.counts,
+            pages,
+        });
+        Ok(pages.get())
+    }
+
+    /// Revokes saved-page admission on exit, including recovery. Keeps both
+    /// ownership and any outstanding loan unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{Decoder, SavedLease};
+    /// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+    /// let mut bytes = [0; PAYLOAD_MAX];
+    /// let mut decoder = Decoder::new();
+    /// let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+    /// saved.dismiss();
+    /// assert!(saved.view().is_none(), "dismissal is idempotent");
+    /// ```
+    #[inline]
+    pub const fn dismiss(&mut self) { self.index = None; }
+
+    /// Reborrows only the immutable admitted metadata and records of this lease.
+    /// Returns None before admission or after any invalidation. No display telemetry is cached.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use dashboard_core::discovery::capture::{Decoder, SavedLease};
+    /// use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
+    /// let mut bytes = [0; PAYLOAD_MAX];
+    /// let mut decoder = Decoder::new();
+    /// let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+    /// assert!(saved.admit(24).is_err(), "bad magic");
+    /// assert!(saved.view().is_none(), "partial metadata is unavailable");
+    /// ```
+    #[inline]
+    #[must_use = "only an admitted view may be rendered"]
+    pub fn view(&self) -> Option<CaptureView<'_>> {
+        let checked = self.index.as_ref()?;
+        Some(CaptureView {
+            metadata: &self.decoder.metadata,
+            records: self.bytes.as_deref()?.get(checked.start..checked.end)?,
+            counts: checked.counts,
+            pages: Some(checked.pages),
+        })
+    }
+}
+
+impl fmt::Debug for SavedLease<'_> {
+    /// Writes ownership and admission state to `f`, excluding all captured bytes.
+    ///
+    /// # Errors
+    /// Returns any error writing the summary.
+    #[inline]
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.debug_struct("SavedLease")
+            .field("owned", &self.bytes.is_some())
+            .field("admitted", &self.index.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Convenience owner for host callers. Firmware uses a reusable Decoder instead.
 ///
 /// # Examples
@@ -1096,6 +1292,7 @@ impl<'capture> DecodedCapture<'capture> {
             metadata: &self.metadata,
             records: self.records,
             counts: self.counts,
+            pages: None,
         }
     }
 
@@ -3441,6 +3638,7 @@ fn decode_into<'capture>(
         metadata,
         records: reader.bytes,
         counts: [0; 4],
+        pages: None,
     };
     if !meta.bytes.is_empty() {
         return Err(CaptureError::Trailing);

@@ -199,52 +199,80 @@ pub struct NameRef<'evidence> {
     pub cached: bool,
 }
 
-/// Finds the first nonempty AD field of `kind` in `bytes`, borrowing its payload.
+/// Returns the first nonempty complete name or first shortened name in
+/// `bytes` with its completeness flag. Empty fields cannot replace a name.
 ///
-/// `truncated`, `source` and optional boot-relative `at_ms` are copied as provenance;
-/// kind 9 means complete. Returns `None` if absent or beyond malformed AD framing.
-///
-/// An overlong field cannot supply a name. See
-/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/names.rs).
-fn packet_name(
+/// A supplied `invalid` sink receives one fault for a `truncated` packet or bad
+/// framing, including after a complete name. Reuse the same iterator so a
+/// damaged suffix or padding cannot expose any trailing fields.
+#[inline]
+pub(super) fn packet_field<'packet>(
+    bytes: &'packet [u8],
+    truncated: bool,
+    invalid: Option<&dyn Fn()>,
+) -> Option<(&'packet [u8], bool)> {
+    let mut short = None;
+    let mut full = None;
+    let mut malformed = truncated;
+    let mut fields = AdFields::new(bytes);
+    for field in fields.by_ref() {
+        let Ok(item) = field else {
+            malformed = true;
+            break;
+        };
+        if !item.data.is_empty() {
+            match item.kind {
+                9 => {
+                    full = Some((item.data, true));
+                    break;
+                }
+                8 if short.is_none() => short = Some((item.data, false)),
+                _ => {}
+            }
+        }
+    }
+    if let Some(record) = invalid
+        && (malformed || fields.any(|rest| rest.is_err()))
+    {
+        record();
+    }
+    full.or(short)
+}
+
+/// Returns the selected intact name in `bytes` with packet `source`, `truncated`
+/// and optional boot-relative `at_ms`. Display never publishes new faults.
+fn packet_observation(
     bytes: &[u8],
     truncated: bool,
     source: NameSource,
     at_ms: Option<u64>,
-    kind: u8,
 ) -> Option<NameRef<'_>> {
-    // Invalid lengths terminate iteration; only a valid prefix can supply a name.
-    AdFields::new(bytes)
-        .flatten()
-        .find(|field| field.kind == kind && !field.data.is_empty())
-        .map(|field| {
-            NameRef {
-                bytes: field.data,
-                source,
-                complete: kind == 9,
-                truncated,
-                record_index: None,
-                observed_at_ms: at_ms,
-                cached: false,
-            }
-        })
+    packet_field(bytes, truncated, None).map(|(data, complete)| {
+        NameRef {
+            bytes: data,
+            source,
+            complete,
+            truncated,
+            record_index: None,
+            observed_at_ms: at_ms,
+            cached: false,
+        }
+    })
 }
 
-/// Borrows a name from `data`, preferring complete AD type 9 over shortened 8.
-///
-/// `source` and boot-relative `at_ms` identify this packet. Empty/absent names return
-/// `None`; packet truncation remains set even if the selected field itself fits.
-/// The returned bytes remain tied to `data`; no payload copy or cache mutation occurs.
-///
-/// Complete name bytes including 0xFF win over a shortened name. See
-/// [`packet_observation_borrows_selected_raw_field`](https://github.com/jpiechowka/pico2-ea888.3-car-dashboard/blob/master/crates/dashboard-core/src/discovery/names.rs).
-pub(super) fn packet_observation(
-    data: &Payload<31>,
-    source: NameSource,
-    at_ms: u64,
-) -> Option<NameRef<'_>> {
-    packet_name(data.as_slice(), data.truncated, source, Some(at_ms), 9)
-        .or_else(|| packet_name(data.as_slice(), data.truncated, source, Some(at_ms), 8))
+/// Returns the best of two already admitted `packets` in response-first
+/// order. Complete beats shortened, ties keep the earlier source.
+fn preferred_packet<'packet>(packets: impl IntoIterator<Item = Option<NameRef<'packet>>>) -> Option<NameRef<'packet>> {
+    let mut short = None;
+    for observation in packets.into_iter().flatten() {
+        if observation.complete {
+            return Some(observation);
+        }
+        if short.is_none() {
+            short = Some(observation);
+        }
+    }
+    short
 }
 
 /// Borrows the best name in `device`: complete current packet, complete untruncated
@@ -303,18 +331,16 @@ pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
             NameSource::Advertisement,
         ),
     ];
-    let packet = |kind| {
-        packets.into_iter().find_map(|(packet, observation, origin)| {
-            packet_name(
-                packet.as_slice(),
-                packet.truncated,
-                origin,
-                observation.map(|meta| meta.at_ms),
-                kind,
-            )
-        })
-    };
-    packet(9)
+    let packet = preferred_packet(packets.into_iter().map(|(packet, observation, origin)| {
+        packet_observation(
+            packet.as_slice(),
+            packet.truncated,
+            origin,
+            observation.map(|meta| meta.at_ms),
+        )
+    }));
+    packet
+        .filter(|observed| observed.complete)
         .or_else(|| {
             device
                 .cached_name
@@ -322,7 +348,7 @@ pub fn device_name(device: &Device) -> Option<NameRef<'_>> {
                 .filter(|observed| observed.complete && !observed.data.truncated)
                 .map(ObservedName::as_ref)
         })
-        .or_else(|| packet(8))
+        .or(packet)
         .or_else(|| device.cached_name.as_ref().map(ObservedName::as_ref))
 }
 
@@ -389,18 +415,16 @@ pub fn capture_name<'evidence>(view: &'evidence CaptureView<'_>) -> Option<NameR
         (&metadata.response, NameSource::ScanResponse),
         (&metadata.advertisement, NameSource::Advertisement),
     ];
-    let packet = |kind| {
-        packets.into_iter().find_map(|(packet, origin)| {
-            packet_name(
-                packet.bytes(),
-                packet.truncated(),
-                origin,
-                packet.observation().map(|meta| meta.at_ms),
-                kind,
-            )
-        })
-    };
-    packet(9)
+    let packet = preferred_packet(packets.into_iter().map(|(packet, origin)| {
+        packet_observation(
+            packet.bytes(),
+            packet.truncated(),
+            origin,
+            packet.observation().map(|meta| meta.at_ms),
+        )
+    }));
+    packet
+        .filter(|observed| observed.complete)
         .or_else(|| {
             view.records().enumerate().find_map(|(index, record)| {
                 match record {
@@ -436,7 +460,7 @@ pub fn capture_name<'evidence>(view: &'evidence CaptureView<'_>) -> Option<NameR
                 .filter(|observed| observed.complete && !observed.data.truncated)
                 .map(ObservedName::as_ref)
         })
-        .or_else(|| packet(8))
+        .or(packet)
         .or_else(|| metadata.cached_name.as_ref().map(ObservedName::as_ref))
 }
 
@@ -534,10 +558,63 @@ impl SavedIdentity {
 /// Packet selection borrows exact raw bytes while retaining observation provenance.
 mod tests {
     extern crate alloc;
+    use core::cell::Cell;
+
     use self::alloc::format;
     use self::alloc::string::String as Message;
+    use self::alloc::vec::Vec;
     use super::*;
     use crate::ble::session::fixture_checks::{Checked as _, check, check_eq};
+
+    /// Validate every ordered pair of short, full, absent, padded and damaged
+    /// fields against separate priority and malformed-framing walks.
+    ///
+    /// # Errors
+    /// Returns an error for an incorrect field origin, bad truncation flag or crossed padding.
+    #[test]
+    fn one_scan_matches_independent_priority_and_framing_walks() -> Result<(), Message> {
+        let fields: [&[u8]; 8] = [
+            &[0],
+            &[1, 9],
+            &[2, 8, b'A'],
+            &[2, 9, b'B'],
+            &[2, 9, b'C'],
+            &[2, 8, 0xFF],
+            &[2, 1, 6],
+            &[31, 9],
+        ];
+        for first in fields {
+            for second in fields {
+                for tail in 0..=u8::MAX {
+                    let mut raw = Vec::from(first);
+                    raw.extend_from_slice(second);
+                    raw.extend_from_slice(&[tail, 9, b'Z']);
+                    let damaged = AdFields::new(&raw).any(|field| field.is_err());
+                    let expected = [9_u8, 8].into_iter().find_map(|kind| {
+                        AdFields::new(&raw)
+                            .flatten()
+                            .find(|field| field.kind == kind && !field.data.is_empty())
+                            .map(|field| (kind == 9, field.data))
+                    });
+                    for truncated in [false, true] {
+                        let invalid = Cell::new(0_usize);
+                        let selected =
+                            packet_field(&raw, truncated, Some(&|| invalid.set(invalid.get().saturating_add(1))));
+                        check_eq!(invalid.get(), usize::from(damaged || truncated), "{raw:?}");
+                        check_eq!(selected.map(|(bytes, complete)| (complete, bytes)), expected);
+                        let name = packet_observation(&raw, truncated, NameSource::Advertisement, None);
+                        check_eq!(name.map(|value| (value.complete, value.bytes)), expected, "{raw:?}");
+                        if let Some(value) = name {
+                            check_eq!(value.truncated, truncated);
+                            check_eq!(value.observed_at_ms, None);
+                            check_eq!(value.source, NameSource::Advertisement);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// Complete fields win over earlier shortened fields; source truncation and
     /// timestamp survive, and empty/malformed fields cannot supply a name.
@@ -546,9 +623,23 @@ mod tests {
     /// Returns an error for lost provenance, copied bytes or an accepted malformed field.
     #[test]
     fn packet_observation_borrows_selected_raw_field() -> Result<(), Message> {
-        let mut packet = Payload::new(b"\x02\x08S\x04\x09A\xFFZ");
+        let mut packet = Payload::<31>::new(b"\x02\x08S\x04\x09A\xFFZ");
         packet.truncated = true;
-        let name = packet_observation(&packet, NameSource::ScanResponse, u64::MAX).checked()?;
+        let damaged = Cell::new(0_usize);
+        let observed = packet_field(
+            packet.as_slice(),
+            packet.truncated,
+            Some(&|| damaged.set(damaged.get().saturating_add(1))),
+        );
+        check_eq!(damaged.get(), 1);
+        let selected = packet_observation(
+            packet.as_slice(),
+            packet.truncated,
+            NameSource::ScanResponse,
+            Some(u64::MAX),
+        );
+        let name = selected.checked()?;
+        check_eq!(observed, Some((name.bytes, name.complete)));
         check_eq!(name.bytes, b"A\xFFZ");
         check_eq!(name.bytes.as_ptr(), packet.bytes.get(5..).checked()?.as_ptr());
         check_eq!(name.source, NameSource::ScanResponse);
@@ -556,7 +647,7 @@ mod tests {
         check_eq!(name.observed_at_ms, Some(u64::MAX));
         check_eq!(name.record_index, None);
         for raw in [&b"\x01\x09"[..], &b"\x04\x09X"[..], &b""[..]] {
-            check!(packet_observation(&Payload::new(raw), NameSource::Advertisement, 0).is_none());
+            check!(packet_observation(raw, false, NameSource::Advertisement, Some(0)).is_none());
         }
 
         Ok(())

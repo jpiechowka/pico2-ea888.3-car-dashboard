@@ -3,7 +3,16 @@ use core::cell::Cell;
 
 use bt_hci::param::{AddrKind, LeAdvEventKind, LeAdvReport, LeAdvReports};
 use bt_hci::{FromHciBytes as _, FromHciBytesError};
-use dashboard_core::discovery::{Advertisement, Event, Peer, ReportKind, ScanErrorKind, ScanFailure};
+use dashboard_core::discovery::{Advertisement, Peer, ReportKind, ScanErrorKind, ScanFailure};
+
+/// One lossy queue entry. Reliable inventory updates never occupy this channel.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScanReport {
+    /// Scan generation at receipt, checked again after draining pending controls.
+    pub revision: u32,
+    /// Bounded raw evidence owned across the channel handoff.
+    pub report: Advertisement,
+}
 
 /// Decodes counted legacy HCI `reports` for optional scan `revision` at
 /// boot-relative `at_ms`. None ignores the batch.
@@ -19,7 +28,7 @@ pub(crate) fn parse_reports(
     revision: Option<u32>,
     reports: LeAdvReports<'_>,
     at_ms: u64,
-    mut on_report: impl FnMut(Event),
+    mut on_report: impl FnMut(ScanReport),
     mut on_error: impl FnMut(ScanFailure),
 ) {
     let Some(active_revision) = revision else { return };
@@ -84,7 +93,7 @@ pub(crate) fn parse_reports(
             address,
             random: report.addr_kind == AddrKind::RANDOM,
         };
-        on_report(Event::Report {
+        on_report(ScanReport {
             revision: active_revision,
             report: Advertisement::new(peer, kind, report.rssi, report.data, at_ms),
         });

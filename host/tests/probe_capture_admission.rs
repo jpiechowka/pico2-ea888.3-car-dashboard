@@ -300,7 +300,7 @@ mod tests {
     /// preserve the exact number of verified journal reads, including partial pages.
     ///
     /// # Errors
-    /// Reports an incorrect generation, read budget, accidental write or changed payload.
+    /// Returns an error for an incorrect generation, read budget, accidental write or changed payload.
     #[test]
     fn directory_header_checks_are_bounded_by_committed_payload_pages() -> Result<(), String> {
         block_on(async {
@@ -322,10 +322,47 @@ mod tests {
                 .checked_add(newer.len().div_ceil(journal::PAGE_BYTES))
                 .checked()?;
             let inspection = payload_pages.checked_add(4).checked()?;
-            check_eq!(
-                flash.calls,
-                inspection.checked_mul(2).checked()?.checked_add(2).checked()?
-            );
+            check_eq!(flash.calls, inspection);
+            check_eq!(flash.writes, writes);
+            Ok(())
+        })
+    }
+
+    /// Opaque prefixes may span a partial page. A late CRC or read failure must
+    /// suppress a previously copied header, even if the other copy remains valid.
+    ///
+    /// # Errors
+    /// Returns an error for an incorrect prefix, invalid copy acceptance or unexpected write.
+    #[test]
+    fn verified_prefixes_match_physical_copies_or_stay_empty_on_failure() -> Result<(), String> {
+        block_on(async {
+            let mut flash = Flash::new();
+            let first = journal::save_slot(&mut flash, 0, &[9, 8, 7]).await.checked()?;
+            let second = journal::save_slot(&mut flash, 0, &[0xAB; 513]).await.checked()?;
+            let writes = flash.writes;
+            let (_, prefixes) = journal::inspect_slot_with_prefixes::<_, 4>(&mut flash, 0)
+                .await
+                .checked()?;
+            check_eq!(prefixes.get(usize::from(first.copy)), Some(&[9, 8, 7, 0]));
+            check_eq!(prefixes.get(usize::from(second.copy)), Some(&[0xAB; 4]));
+            let offset = usize::from(second.copy)
+                .checked_mul(journal::COPY_BYTES)
+                .checked()?
+                .checked_add(journal::PAGE_BYTES)
+                .checked()?
+                .checked_add(512)
+                .checked()?;
+            *flash.bytes.get_mut(offset).checked()? ^= 1;
+            let (info, invalid) = journal::inspect_slot_with_prefixes::<_, 4>(&mut flash, 0)
+                .await
+                .checked()?;
+            check_eq!(info.selected(), Some(first));
+            check_eq!(invalid.get(usize::from(second.copy)), Some(&[0; 4]));
+            check_eq!(invalid.get(usize::from(first.copy)), Some(&[9, 8, 7, 0]));
+            check!(matches!(
+                journal::inspect_slot_with_prefixes::<_, 257>(&mut flash, 0).await,
+                Err(journal::Error::InvalidLength)
+            ));
             check_eq!(flash.writes, writes);
             Ok(())
         })

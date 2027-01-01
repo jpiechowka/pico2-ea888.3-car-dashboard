@@ -253,6 +253,13 @@ Returning to scanning retains it; Y recovery clears the live catalogue/cache.
 Details and exports identify the source, cached status and boot-relative time.
 Raw advertisement/response bytes always remain the latest admitted packets.
 
+For each current scan report the catalogue checks framing and looks for names
+in one pass. A complete name wins over a shortened one, and the first nonempty
+field of each kind wins within a packet. Scan response wins ties between packets.
+A valid name before a damaged suffix remains usable. The suffix still triggers
+the advertisement fault. A zero length ends the packet, so padding cannot create
+a name or fault. An old timestamp cannot replace a newer packet or its cache.
+
 Local Name is optional advertising data. Active scanning cannot force a device
 to advertise, answer with a name or accept a connection. There are no automatic
 connections, manufacturer-name guesses or cross-address identity matching.
@@ -300,6 +307,12 @@ until the first complete window. Navigating, pausing scanning or clearing peers
 does not reset the meter; reboot does. A paused radio still allows screen updates.
 The existing 50 ms render cadence targets 20 updates/s; load can reduce that rate.
 Failed transfers never add a frame, and their buffers remain quarantined.
+
+Saved pages keep the current Pico's live header. Only the immutable
+[saved evidence](ble-probe-captures.md#save-open-replace-and-reset) is reused
+between frames. Missing CPU work, RAM and stack observations remain distinct
+from valid zero measurements. Saving, reopening or paging does not reset
+their observation windows.
 
 Work uses the locked HAL's 1 MHz monotonic TIMER0 clock. Each top-level task is
 wrapped once, including all radio child futures, and only time inside `poll` is
@@ -737,6 +750,22 @@ The two 153600-byte buffers circulate through FREE/render/READY/transfer/FREE.
 Transfer failure retains the buffer until watchdog reset; SPI/PIO/I2C futures
 owning hardware are not timeout-cancelled. Separate input/status/report queues
 and bounded drain counts prevent an advertising flood from starving controls.
+Core 1 drains up to eight reliable updates before handling up to 16 control
+edges. It then drains up to 32 lossy scan reports in FIFO order. Each report
+contains only the scan revision and raw advertisement. A pause or recovery
+can revoke an earlier revision before these reports reach the catalogue.
+A full report queue retains the existing FIFO, saturates the drop counter
+and latches a capacity fault even when that counter has already saturated.
+
+The renderer counts evidence rows independently of the visible ten-row window.
+It expands addresses, hex, UUIDs, property labels and formatted values only
+for rows in that window. Page zero always exists. At later pages each input
+edge still clamps before the next edge, so reversing at the end works immediately.
+Live and saved lists start with a full screen clear, then paint the highlighted
+row and stripe once. Every submitted frame still transfers the complete image.
+RGB qualification runs on each UI update. Unchanged activity avoids an atomic
+write while fault recording and recovery retain their own atomic operations.
+
 Request generations reject late results; scan stop and terminal connection
 cleanup precede any new operation. ATT timeout abandons the entire connection.
 Cleanup snapshots retained local receive and controller reason evidence after

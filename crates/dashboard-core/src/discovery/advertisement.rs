@@ -7,6 +7,7 @@ use core::fmt::{self, Debug, Formatter};
 use heapless::String;
 
 /// Appends two uppercase digits for `byte` to `text`, preserving leading zeros.
+/// Returns unit when the complete pair fits.
 ///
 /// # Errors
 /// Occupying the final free byte can leave a single digit. Callers discard a

@@ -358,9 +358,29 @@ impl Catalog {
         &mut self,
         report: &Advertisement,
     ) {
+        self.observe_checked(report, None);
+    }
+
+    /// Admits `report` in discovery order and calls `invalid`, when supplied,
+    /// once for truncated or malformed AD framing before any catalogue updates.
+    ///
+    /// An older timestamp or full catalogue can reject an otherwise current
+    /// report but cannot suppress its framing fault. Unsupported kinds stay inert.
+    #[inline]
+    pub(super) fn observe_checked(
+        &mut self,
+        report: &Advertisement,
+        invalid: Option<&dyn Fn()>,
+    ) {
         if report.kind == ReportKind::Other {
             return;
         }
+        let source = if report.kind == ReportKind::ScanResponse {
+            names::NameSource::ScanResponse
+        } else {
+            names::NameSource::Advertisement
+        };
+        let observed = names::packet_field(report.data.as_slice(), report.data.truncated, invalid);
         let device = match self.devices.iter_mut().find(|candidate| candidate.peer == report.peer) {
             Some(found) => found,
             None if report.kind == ReportKind::ScanResponse => return,
@@ -402,20 +422,22 @@ impl Catalog {
             rssi: device.rssi,
             kind: report.kind,
         });
-        let source = if report.kind == ReportKind::ScanResponse {
-            names::NameSource::ScanResponse
-        } else {
-            names::NameSource::Advertisement
-        };
-        if let Some(name) = names::packet_observation(&report.data, source, report.at_ms)
-            && let Ok(length) = u8::try_from(name.bytes.len())
-            && let Some(cached) = device.name_destination(name.source, name.complete, name.truncated, report.at_ms)
+        let prior_gap = device
+            .cached_name
+            .as_ref()
+            .is_some_and(|old| old.source == names::NameSource::Gap);
+        if let Some((bytes, complete)) = observed
+            && let Ok(length) = u8::try_from(bytes.len())
+            && let Some(cached) = device.name_destination(source, complete, report.data.truncated, report.at_ms)
         {
-            // AD names contain at most 29 bytes. Preserve Payload::new's zeroed tail
-            // while copying the borrowed selected field directly into retained storage.
-            let (prefix, tail) = cached.data.bytes.split_at_mut(name.bytes.len());
-            prefix.copy_from_slice(name.bytes);
-            tail.fill(0);
+            // AD names contain at most 29 bytes. New storage starts zeroed.
+            // Shrinks must erase old suffix bytes. A preceding GAP read may
+            // carry unspecified padding across its full 64-byte storage.
+            let (prefix, tail) = cached.data.bytes.split_at_mut(bytes.len());
+            prefix.copy_from_slice(bytes);
+            if prior_gap || length < cached.data.len {
+                tail.fill(0);
+            }
             cached.data.len = length;
         }
         if report.kind == ReportKind::ScanResponse {
@@ -449,6 +471,80 @@ impl fmt::Debug for Catalog {
 /// Peer and time checks on names learned from explicit inspection.
 mod tests {
     use super::*;
+
+    /// AD growth, equal-length replacement and source changes must preserve
+    /// exact active bytes and zero padding, even after an untrusted GAP tail.
+    ///
+    /// # Panics
+    /// Fails if any current or stale byte differs from a fresh bounded copy.
+    #[test]
+    fn advertisement_replacement_clears_gap_padding_and_preserves_a_zero_tail() {
+        let peer = Peer {
+            address: [1; 6],
+            random: false,
+        };
+        let mut catalog = Catalog::new();
+        catalog.observe(Advertisement::new(peer, ReportKind::Connectable, -40, &[], 0));
+        let mut gap = Payload::<64>::new(b"G");
+        gap.bytes.split_at_mut(1).1.fill(0xBE);
+        for length in 1_u8..=29 {
+            catalog.remember_gap_name(peer, &gap, 1);
+            assert_eq!(
+                catalog
+                    .devices()
+                    .first()
+                    .and_then(|entry| entry.cached_name)
+                    .map(|name| name.data),
+                Some(gap)
+            );
+            let mut field = [length; 31];
+            field[0] = length.strict_add(1);
+            field[1] = 9;
+            let occupied = usize::from(length).strict_add(2);
+            for kind in [ReportKind::ScanResponse, ReportKind::Connectable] {
+                field[2] ^= 0x80;
+                let raw = field.split_at(occupied).0;
+                catalog.observe(Advertisement::new(peer, kind, -40, raw, 1));
+                let expected = Payload::<64>::new(raw.split_at(2).1);
+                assert_eq!(
+                    catalog
+                        .devices()
+                        .first()
+                        .and_then(|entry| entry.cached_name)
+                        .map(|name| name.data),
+                    Some(expected)
+                );
+            }
+        }
+    }
+
+    /// A valid prefix remains available when the AD field after a complete
+    /// name is damaged. Even discarded old reports must signal the framing fault.
+    ///
+    /// # Panics
+    /// Fails for a missing or repeated callback, a crossed timestamp or stale name.
+    #[test]
+    fn damaged_suffix_is_observed_even_when_catalogue_admission_rejects_the_packet() {
+        use core::cell::Cell;
+        let peer = Peer {
+            address: [2; 6],
+            random: true,
+        };
+        let mut catalog = Catalog::new();
+        let faults = Cell::new(0_usize);
+        let record = || faults.set(faults.get().saturating_add(1));
+        for (at_ms, value, suffix, total) in [(2_u64, b'A', 7_u8, 1_usize), (1, b'B', 7, 2), (3, b'C', 0, 2)] {
+            let raw = [2, 9, value, 2, 8, b'S', suffix, 9, b'D'];
+            let report = Advertisement::new(peer, ReportKind::Connectable, -42, &raw, at_ms);
+            catalog.observe_checked(&report, Some(&record));
+            assert_eq!(faults.get(), total);
+            let expected = if at_ms == 1 { b'A' } else { value };
+            assert_eq!(
+                catalog.devices().first().map(|device| device.advertisement.bytes[2]),
+                Some(expected)
+            );
+        }
+    }
 
     /// Replacing a long cached name must clear every tail byte even when the new
     /// name contains embedded zeros or the packet ends with a malformed field.

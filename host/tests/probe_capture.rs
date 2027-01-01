@@ -306,6 +306,65 @@ mod tests {
         Ok(())
     }
 
+    /// An admitted saved view belongs to one byte lease and one decoder. Even a failed
+    /// transfer, same-length replacement or failed encode must discard its old metadata.
+    ///
+    /// # Errors
+    /// Returns an error for stale evidence, a missing lease, a bad page count or a validation mismatch.
+    #[test]
+    fn saved_lease_never_reuses_metadata_after_mutation_return_or_failure() -> Result<(), String> {
+        let mut bytes = [0; 8192];
+        let mut decoder = Decoder::new();
+        let scanner = probe()?;
+        let original = decoder.encode(&scanner, build(), 60, &mut bytes).checked()?;
+        let mut saved = SavedLease::new(&mut decoder, &mut bytes);
+        check!(saved.view().is_none());
+        let admitted = saved.admit(original).checked()?;
+        let first = saved.view().checked()?;
+        check_eq!(first.metadata().captured_at_ms, 60);
+        let pages = saved_page_count(&first);
+        check_eq!(admitted, pages);
+        check!(pages > 1);
+        for _ in 0_usize..20 {
+            let current = saved.view().checked()?;
+            check_eq!(saved_page_count(&current), pages);
+            check_eq!(current.counts(), [1; 4]);
+            check_eq!(current.records().count(), 4);
+        }
+        let returning = saved.parts().1.take().checked()?;
+        check!(saved.view().is_none());
+        check_eq!(saved.admit(original), Err(CaptureError::InvalidState));
+        *saved.parts().1 = Some(returning);
+        check!(saved.view().is_none());
+        check_eq!(saved.admit(original), Ok(pages));
+        let (codec, lease) = saved.parts();
+        let length = codec
+            .encode(&scanner, build(), 80, lease.as_deref_mut().checked()?)
+            .checked()?;
+        check_eq!(length, original);
+        check!(saved.view().is_none());
+        check_eq!(saved.admit(length), Ok(pages));
+        check_eq!(saved.view().checked()?.metadata().captured_at_ms, 80);
+        saved.dismiss();
+        check!(saved.view().is_none());
+        check_eq!(saved.admit(length), Ok(pages));
+        check_eq!(saved.admit(usize::MAX), Err(CaptureError::TooLarge));
+        check!(saved.view().is_none());
+        check_eq!(saved.admit(length), Ok(pages));
+        let body = saved.parts().1.as_deref_mut().checked()?;
+        *body.get_mut(HEADER_BYTES).checked()? ^= 0x80;
+        check_eq!(saved.admit(length), Err(CaptureError::Integrity));
+        check!(saved.view().is_none());
+        let (empty_codec, destination) = saved.parts();
+        check!(
+            empty_codec
+                .encode(&Probe::new(), build(), 90, destination.as_deref_mut().checked()?)
+                .is_err()
+        );
+        check!(saved.view().is_none());
+        Ok(())
+    }
+
     /// Reads the little-endian metadata length from `bytes` and returns the first record offset.
     ///
     /// # Errors

@@ -2,7 +2,6 @@
 use core::sync::atomic::Ordering;
 
 use dashboard_core::ble::runtime::radio_bus_hz;
-use dashboard_core::discovery::capture_store::PAYLOAD_MAX;
 use dashboard_core::discovery::{self, Input, Probe, RadioPhase, capture, capture_ui as cap};
 use dashboard_core::display::St7789Renderer;
 use dashboard_core::display::telemetry::CompletionRate;
@@ -48,8 +47,7 @@ pub(crate) async fn probe_ui_task_run() -> ! {
     model.state_mut().radio_bus_hz = radio_bus_hz(clk_sys_freq());
     let captures = CAPTURES.init_with(cap::CaptureUi::new);
     let decoder = DECODER.init_with(capture::Decoder::new);
-    let mut bytes = Some(storage::ui_buffer());
-    let mut length = 0;
+    let mut lease = capture::SavedLease::new(decoder, storage::ui_buffer());
     let mut last_frame = 0;
     let start = metrics::snapshot_into(&mut model.state_mut().diagnostics);
     let mut fps = CompletionRate::new(start.at_us, start.completed);
@@ -70,9 +68,7 @@ pub(crate) async fn probe_ui_task_run() -> ! {
         update(
             model,
             captures,
-            &mut bytes,
-            &mut length,
-            decoder,
+            &mut lease,
             now,
             #[cfg(feature = "ngm-collector")]
             &mut collection_admission,
@@ -88,11 +84,7 @@ pub(crate) async fn probe_ui_task_run() -> ! {
                     let Ok(()) = discovery::render(&mut renderer, model, now);
                 }
                 cap::Screen::Saved => {
-                    if let Some(view) = bytes
-                        .as_deref()
-                        .and_then(|buffer| buffer.get(..length))
-                        .and_then(|payload| decoder.decode(payload).ok())
-                    {
+                    if let Some(view) = lease.view() {
                         let Ok(()) = discovery::render_saved(
                             &mut renderer,
                             &view,
@@ -132,8 +124,8 @@ pub(crate) async fn probe_ui_task_run() -> ! {
 }
 /// Updates `model` and `captures` at boot-relative `now` ms before rendering the next frame.
 ///
-/// Restores returned `bytes` and payload `length` before applying controls that may
-/// reuse the lease and `decoder`. A pending `collection_admission` needs fresh
+/// Restores the exclusive `lease` before applying controls that may reuse the
+/// decoder or transfer the bytes. A pending `collection_admission` needs fresh
 /// evidence from the same generation and a fully drained reliable queue.
 ///
 /// # Panics
@@ -141,27 +133,13 @@ pub(crate) async fn probe_ui_task_run() -> ! {
 fn update(
     model: &mut Probe,
     captures: &mut cap::CaptureUi,
-    bytes: &mut Option<&'static mut [u8; PAYLOAD_MAX]>,
-    length: &mut usize,
-    decoder: &mut capture::Decoder,
+    lease: &mut capture::SavedLease<'static>,
     now: u64,
     #[cfg(feature = "ngm-collector")] collection_admission: &mut Option<u32>,
 ) {
     // Expiry wins at the deadline even if the same tick also returns the byte lease.
     bridge::STATUS.check_owner(captures, now);
-    let consumed = storage::UI_REPLY.consume(|reply| {
-        if let Some(returned) = reply.buffer.take() {
-            assert!(bytes.is_none(), "storage returned a second byte lease");
-            *bytes = Some(returned);
-            *length = reply.length;
-        }
-        bridge::STATUS.capture_complete(captures, reply.id, &reply.completion);
-    });
-    if consumed && bytes.is_none() {
-        // Every byte operation returns the lease even on failure. A reset
-        // never takes it. Missing ownership forbids future buffer reuse.
-        bridge::STATUS.record(Fault::Storage);
-    }
+    bridge::STATUS.receive_capture(captures, lease, &storage::UI_REPLY);
     // Take admission before draining its preceding events. Signals published
     // later wait for another loop, avoiding an empty-queue/Start publication race.
     #[cfg(feature = "ngm-collector")]
@@ -214,7 +192,10 @@ fn update(
         if let Some(input) = capture_input
             && let Some(action) = bridge::STATUS.capture_input(captures, input, now, context)
         {
-            action_apply(action, captures, model, bytes, decoder, now);
+            action_apply(action, captures, model, lease, now);
+        }
+        if captures.screen() != cap::Screen::Saved {
+            lease.dismiss();
         }
         model.clamp_live_page();
     }
@@ -238,10 +219,10 @@ fn update(
         bridge::COLLECTION_ADMITTED.signal((revision, accepted));
     }
     if let Some(action) = bridge::STATUS.capture_tick(captures, now) {
-        action_apply(action, captures, model, bytes, decoder, now);
+        action_apply(action, captures, model, lease, now);
     }
     // The controls above can revoke scan admission for an older generation.
-    bridge::STATUS.drain::<IDENTITY, COLLECTION, _>(model, &bridge::REPORTS);
+    bridge::STATUS.drain_reports(model, &bridge::REPORTS);
     model.state_mut().dropped_reports = bridge::DROPPED_REPORTS.load(Ordering::Relaxed);
     model.state_mut().scan_diagnostics = bridge::SCAN_DIAGNOSTICS.lock(|cell| cell.get());
     model.state_mut().malformed_reports = model.state().scan_diagnostics.total;
@@ -293,8 +274,8 @@ fn live_input_observed(
         bridge::cancel_collection(model.state().request.revision);
     }
 }
-/// Applies confirmed capture `action` using `captures`, live `model`, affine
-/// `bytes`, reusable `decoder` and boot-relative `now` ms.
+/// Applies confirmed capture `action` using `captures`, live `model`, the
+/// exclusive `lease` and boot-relative `now` ms.
 ///
 /// Save freezes current latch
 /// and revision before queuing; failure restores any unsent lease and completes
@@ -303,10 +284,11 @@ fn action_apply(
     action: cap::Action,
     captures: &mut cap::CaptureUi,
     model: &mut Probe,
-    bytes: &mut Option<&'static mut [u8; PAYLOAD_MAX]>,
-    decoder: &mut capture::Decoder,
+    lease: &mut capture::SavedLease<'static>,
     now: u64,
 ) {
+    // Revoke the saved index before encoding or handing bytes to another owner.
+    let (decoder, bytes) = lease.parts();
     let (id, operation, needs_bytes) = match action {
         cap::Action::LiveDetails => {
             live_input_apply(model, Input::Details, now);

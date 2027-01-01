@@ -124,6 +124,20 @@ both cores before this handoff. This avoids copying the directory through task
 stacks; it adds no payload buffer or framebuffer. USB requests can wait behind
 that serial owner, and a stalled UI remains subject to the progress watchdog.
 
+Opening a slot validates the full capture at storage and again when the UI
+receives a matching, visible Load. The [saved lease](../../crates/dashboard-core/src/discovery/archive.rs)
+keeps its existing decoder and exclusive byte buffer together. It remembers
+only record bounds, counts and pagination. Each subsequent frame borrows those
+unchanged bytes and takes fresh telemetry. Exiting, recovery, returning bytes,
+encoding or lending out either resource revokes the index. A stale reply
+without bytes leaves the current saved view intact. Failed transfers,
+late replies after timeout, hidden loads and malformed replies cannot make a
+saved view available. A same-length replacement requires a fresh decode.
+Missing bytes, invalid captures or mismatched page counts in a claimed
+successful visible Load latch a storage fault and leave that request pending.
+An ordinary reported storage failure still returns the byte lease and releases
+its matching request.
+
 USB listing lends a separate fixed four-slot metadata snapshot to storage. Storage
 refreshes every entry and returns its exclusive reference before endpoint output.
 The sole USB requester reacquires it before checking the USB session; reset does
@@ -162,6 +176,16 @@ cross a page or start outside the backup fail before copying. Erase and
 program requests always fail. No adapter, USB or flash I/O is involved.
 The [host tests](../../host/tests/probe_capture_recovery_ui.rs) exercise
 older copies, unsupported siblings, maximum payloads and rejected writes.
+
+For the local directory, `inspect_slot_with_prefixes` retains up to 24 bytes
+from each payload during its CRC check. The directory uses only the declared
+prefix of a copy with a valid journal header, commit and complete payload CRC.
+This keeps unknown-format protection on either copy without rereading both
+payloads to identify their schemas. A readable older copy can still open.
+The [admission tests](../../host/tests/probe_capture_admission.rs) cover a
+damaged final page, short payloads, read failures and a future-format sibling.
+Public prefix reads, selected-copy loads, mutations and USB recovery still
+perform fresh checks at their own boundaries.
 
 A PC export from USB contains a single capture. Use the existing decode
 command below for that file. Keep full journal backups private because they
@@ -521,6 +545,11 @@ limit. Existing slots are not rewritten during load/export. Older
 firmware/exporters cannot decode newer payload versions; export with the current tool before
 downgrading, and retain the original binary. Unknown-format protections still
 apply across both journal copies.
+
+Each decode checks the total length and first 20 bytes of the 24-byte envelope
+once before using the version, record count, metadata length and body checksum.
+The full body CRC, record bounds, ordering and cross-record relationships are
+still checked independently. A valid header alone grants no browsing access.
 
 Four logical slots each have two 12 KiB copies: 96 KiB total at flash offsets
 `0x1E6000..0x1FE000`, below the existing settings sectors. Each copy has explicit
