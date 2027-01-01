@@ -206,6 +206,20 @@ fn placement(
     )
 }
 
+/// Return whether the staged renderer's untraced BLE placement requires all
+/// formatter fingerprints for `staged`, `backend`, `bench`, `traced` and `owners`.
+///
+/// The original placement table still applies to archived builds.
+fn staged_fingerprint(
+    staged: bool,
+    backend: &str,
+    bench: bool,
+    traced: bool,
+    owners: &str,
+) -> bool {
+    staged && backend == "ble-obd" && !bench && !traced && owners == "dodd"
+}
+
 /// Pair `scope` with `context`, the raw `snapshot` origin and verified primitive `items`.
 /// Return success when the feature selections and linked issuers agree.
 ///
@@ -243,7 +257,8 @@ fn recipe<'image>(
     }
     let mut unknown = false;
     if split {
-        let fingerprint = formatters::required(backend, bench, traced, &owners);
+        let fingerprint = formatters::required(backend, bench, traced, &owners)
+            || staged_fingerprint(owner::staged(scope), backend, bench, traced, &owners);
         if fingerprint {
             let _verified = formatters::verify(scope, &items.primitives, true)?;
         }
@@ -360,9 +375,24 @@ pub(super) fn checked_frames<'image>(
 #[cfg(test)]
 mod tests {
     //! The traced local exception requires the same positive fingerprint as its verified capture.
-    use super::{placement, requires_pair, reviewed};
+    use super::{placement, requires_pair, reviewed, staged_fingerprint};
     use crate::checks::check;
     use crate::dashboard_stack::formatters;
+
+    /// Only the linked staged BLE untraced tuple gets this additional fingerprint requirement.
+    ///
+    /// # Errors
+    /// Return an error if any archived, traced, benchmark, local or mismatched issuer tuple is admitted.
+    #[test]
+    fn untraced_staged_formatter_scope() -> Result<(), String> {
+        check!(staged_fingerprint(true, "ble-obd", false, false, "dodd"));
+        check!(!staged_fingerprint(false, "ble-obd", false, false, "dodd"));
+        check!(!staged_fingerprint(true, "ble-obd", false, true, "dodd"));
+        check!(!staged_fingerprint(true, "ble-obd", true, false, "dodd"));
+        check!(!staged_fingerprint(true, "local", false, false, "dodd"));
+        check!(!staged_fingerprint(true, "ble-obd", false, false, "doop"));
+        Ok(())
+    }
 
     /// Require independent emission and code evidence for the traced Windows demo placement.
     ///

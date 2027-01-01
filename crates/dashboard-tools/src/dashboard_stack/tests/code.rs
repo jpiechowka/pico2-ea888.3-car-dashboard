@@ -256,6 +256,59 @@ fn split_runtime() -> Result<(), String> {
         capture.add(&name, address, width, size);
     }
     check_eq!(owner::extra(&capture.scope()?)?, (3400_u32, 64_u32));
+    let mut staged = capture.clone();
+    let callback = "_RINCNCNCNvMs1_NtCsPanel_5pico27runtimeNtBc_7Runtime14draw_dashboard000sEBe_";
+    staged.add(callback, 0x1018_0000, 428, 48);
+    check!(
+        owner::extra(&staged.scope()?).is_err(),
+        "new checkpoint with legacy draw"
+    );
+    let draw = capture
+        .elf
+        .functions()
+        .find(|row| row.name.contains("9draw_page"))
+        .checked()?;
+    let address = draw.value & !1;
+    staged.omit(draw);
+    staged.add(&draw.name, address, 22_278, 2536);
+    check_eq!(owner::extra(&staged.scope()?)?, (3240_u32, 64_u32));
+    let mut ble = staged.clone();
+    ble.add("CsPanel_5pico25tasks3ble5owner17___radio_task_task", 0x101A_0000, 4, 8);
+    check!(
+        owner::extra(&ble.scope()?).is_err(),
+        "BLE rejects local draw and checkpoint"
+    );
+    for symbol in staged.elf.functions().filter(|row| row.name.contains("draw_")) {
+        ble.omit(symbol);
+        let size = if symbol.name == callback { 32 } else { 2536 };
+        ble.add(
+            &symbol.name,
+            symbol.value & !1,
+            symbol.size.checked_sub(20).checked()?,
+            size,
+        );
+    }
+    check_eq!(owner::extra(&ble.scope()?)?, (3224_u32, 64_u32));
+    for symbol in staged.elf.functions().filter(|row| row.name.contains("draw_")) {
+        let mut missing = staged.clone();
+        missing.omit(symbol);
+        check!(owner::extra(&missing.scope()?).is_err());
+        let mut bad_frame = staged.clone();
+        let _prior = bad_frame.sizes.insert(symbol.value & !1, 32);
+        check!(owner::extra(&bad_frame.scope()?).is_err());
+        let mut foreign = staged.clone();
+        let entry = foreign
+            .elf
+            .symbols
+            .iter_mut()
+            .find(|row| row.name == symbol.name)
+            .checked()?;
+        entry.size = entry.size.checked_sub(20).checked()?;
+        check!(
+            owner::extra(&foreign.scope()?).is_err(),
+            "reject BLE body on local target"
+        );
+    }
     for body in capture.elf.functions() {
         let mut missing = capture.clone();
         missing.omit(body);

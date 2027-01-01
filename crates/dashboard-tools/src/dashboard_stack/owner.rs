@@ -18,6 +18,12 @@ pub(super) const LONGAN: &str = "5pico27drivers6longan12HardwarePort";
 pub(super) const BATCH: &str = "12target_bench5batch";
 /// Split dashboard poll body identifier.
 const TASK: &str = "5pico25owner21___dashboard_task_task36___dashboard_task_task_inner_function0";
+/// Normalized Thumb owner of the retained renderer's between-cell checkpoint.
+const CHECKPOINT: &str = "_RINCNCNCNvMs1_NtCs_5pico27runtimeNtBc_7Runtime14draw_dashboard000sEBe_";
+
+/// Return whether `scope` contains the staged renderer. This selects a complete
+/// family, never an exemption from [`extra`]'s exact ownership checks.
+pub(super) fn staged(scope: &Scope<'_>) -> bool { scope.has(&["5pico27runtime", "14draw_dashboard"]) }
 /// Exact task storage constructor prefix.
 pub(super) const STORE: &str = "_RINvMNtNtCs_16embassy_executor3raw4utilINtB3_10UninitCellNCNvNvNt";
 /// Exact executor task poll prefix.
@@ -514,12 +520,17 @@ pub(super) fn extra(scope: &Scope<'_>) -> Result<(u32, u32), String> {
     let draw = format!("{runtime}9draw_page0B9_");
     let boot = format!("_RNCNvNt{launch}B5_");
     let core1 = format!("{start}{launch}EB1e_");
-    let expected = BTreeMap::from([
+    let wireless = transport == "ble-obd";
+    let retained = staged(scope);
+    let draw_boundary = match (retained, wireless) {
+        (false, false) => (25_598, 2744),
+        (false, true) => (25_578, 2744),
+        (true, false) => (22_278, 2536),
+        (true, true) => (22_258, 2536),
+    };
+    let mut expected = BTreeMap::from([
         (complete.clone(), (2940, 656)),
-        (
-            draw.clone(),
-            (if transport == "ble-obd" { 25_578 } else { 25_598 }, 2744),
-        ),
+        (draw.clone(), draw_boundary),
         (boot.clone(), if wired { (18, 8) } else { (30, 24) }),
         (core1.clone(), (142, if wired { 24 } else { 40 })),
         (task, (definition.size, live)),
@@ -529,14 +540,19 @@ pub(super) fn extra(scope: &Scope<'_>) -> Result<(u32, u32), String> {
             (38, 0),
         ),
     ]);
+    if retained {
+        let _added = expected.insert(CHECKPOINT.into(), if wireless { (408, 32) } else { (428, 48) });
+    }
     let actual = reviewed(
         scope,
         |name| any(name, &["5pico27runtime", "dashboard_task_task"]),
         &expected,
     )?;
     let charge = |name: &str| actual.get(name).copied().ok_or("missing runtime body");
+    // Include the callback even though it and the completion path run at different times.
+    let checkpoint = if retained { charge(CHECKPOINT)? } else { 0 };
     Ok((
-        super::sum(&[charge(&complete)?, charge(&draw)?])?,
+        super::sum(&[charge(&complete)?, charge(&draw)?, checkpoint])?,
         super::sum(&[charge(&boot)?, charge(&core1)?])?,
     ))
 }

@@ -87,39 +87,63 @@ fn sync(
             .join("\n");
         Ok(sha(data.as_bytes()))
     };
-    verify_sync(radio, traced, &digest(runner)?, &digest(watch)?)
+    verify_sync(radio, traced, owner::staged(scope), &digest(runner)?, &digest(watch)?)
 }
 
 /// Match the `runner` and dashboard `watch` fingerprints to `radio` and `traced`.
 /// Return success only for a complete measured pair.
 ///
-/// Of 110 runner entries, only the allocation helper changed, from 200/32 to
-/// 236/48 code/frame bytes when it began waking a waiting credit owner.
+/// The credit update changed the allocation helper. The `staged` renderer
+/// ships with a separate wake registration and the contiguous TX driver.
+/// Do not combine old and new issuer families or infer one from a digest alone.
 ///
 /// # Errors
 /// Reject legacy tasks, mixed generations or a changed `runner` or watch inventory.
 fn verify_sync(
     radio: Radio,
     traced: bool,
+    staged: bool,
     runner: &str,
     watch: &str,
 ) -> Result<(), String> {
     let expected = match radio {
+        Radio::CreditDebug if staged => "3f258c5f731be5da035725acd1d0b8851360c46052aeb10c6eaeef50aae17959",
+        Radio::CreditFiltered if staged && traced => "560c0800e2f4bb3d42878286893d23f9794543af8d29ac0e29a7afd1f3d13104",
+        _ if staged => return Err("unreviewed staged radio family".into()),
         Radio::OwnerDebug => "647627b99ecdf6f25bd870d9350f36f96d885f7266f624061648b6c4b1d4771a",
         Radio::OwnerFiltered => "18973872db650c14a2d8356ffffb69cbb960dc48fb6bc0ddd11c9872f987b93c",
         Radio::CreditDebug => "43c4cb39f9929369f4736fcc49df263403e492636e37c8417f3c4c67730acd87",
         Radio::CreditFiltered => "e9b8dd37994744e57bae642e2b51f6ea74d018c0f8bda18397cfaee51bffe314",
         Radio::Filtered | Radio::Debug => return Err("unreviewed split radio logging layout".into()),
     };
-    let dashboard = if traced {
-        "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7"
-    } else {
-        "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b"
+    let dashboard = match (staged, traced) {
+        (false, true) => "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7",
+        (false, false) => "51ce6acca142a435e9e846f8dd5dd893f4c4a26fb13e720be60573282fe89a1b",
+        (true, true) => "c1575d1c1e31206e66e4b018adb7a6d5692f8287bc3f60a651dbded3e47ddc72",
+        (true, false) => "c1eba1f0732b99aa2d4b00ba5cc38299d3813b519d44e5f0d331d623496fa642",
     };
     if runner != expected || watch != dashboard {
         return Err("unreviewed radio sync identities".into());
     }
     Ok(())
+}
+
+/// Return the exact Join code and stack bytes for renderer generation `staged`,
+/// linked log `layout` and frame telemetry selection `traced`.
+///
+/// # Errors
+/// Reject staged builds without a measured combination of logging and TX code.
+const fn join_boundary(
+    staged: bool,
+    layout: Radio,
+    traced: bool,
+) -> Result<(u32, u32), &'static str> {
+    match (staged, layout) {
+        (false, _) => Ok(layout.sizes()[0]),
+        (true, Radio::CreditDebug) => Ok((16_572, 3496)),
+        (true, Radio::CreditFiltered) if traced => Ok((16_076, 3504)),
+        (true, _) => Err("unreviewed staged radio logging layout"),
+    }
 }
 
 /// Require split owner `scope` to match either the wired implementation or the
@@ -150,7 +174,8 @@ fn split(
         if owner::ble(scope)? != Some(owner::BLE_OWNER) {
             return Err("missing split radio owner".into());
         }
-        let [join, rx] = layout.sizes();
+        let [_, rx] = layout.sizes();
+        let join = join_boundary(owner::staged(scope), layout, traced)?;
         let expected = BTreeMap::from([
             (
                 format!("{}{RADIO}E14write_in_placeNCNvB1a_10radio_task0EB1g_", owner::STORE),
@@ -367,7 +392,19 @@ pub(super) fn paired<'image>(
 #[cfg(test)]
 mod tests {
     //! Distinguish missing, incomplete and foreign transport evidence.
-    use super::{BTreeMap, Radio, Scope, archived, owner, paired, radio_emitters, split, sync, verify_sync};
+    use super::{
+        BTreeMap,
+        Radio,
+        Scope,
+        archived,
+        join_boundary,
+        owner,
+        paired,
+        radio_emitters,
+        split,
+        sync,
+        verify_sync,
+    };
     use crate::checks::{Checked as _, check, check_eq};
     use crate::image::Elf;
     use crate::image::elf::Symbol;
@@ -400,10 +437,46 @@ mod tests {
         ];
         for (family, _) in rows {
             for (other, runner) in rows {
-                check_eq!(verify_sync(family, true, runner, watch).is_ok(), family == other);
-                check!(verify_sync(family, false, runner, watch).is_err());
+                check_eq!(verify_sync(family, true, false, runner, watch).is_ok(), family == other);
+                check!(verify_sync(family, false, false, runner, watch).is_err());
+                check!(verify_sync(family, true, true, runner, watch).is_err());
             }
         }
+        Ok(())
+    }
+
+    /// Require the new runner, wake registration, log mode and callback to agree.
+    ///
+    /// # Errors
+    /// Return a failure for a mixed generation, mode, trace selection or rejected measured pair.
+    #[test]
+    fn staged_sync_rejects_mixed_runner_and_watch_generations() -> Result<(), String> {
+        check_eq!(join_boundary(false, Radio::CreditDebug, true), Ok((16_464, 3496)));
+        check_eq!(join_boundary(true, Radio::CreditDebug, true), Ok((16_572, 3496)));
+        check_eq!(join_boundary(true, Radio::CreditDebug, false), Ok((16_572, 3496)));
+        check_eq!(join_boundary(true, Radio::CreditFiltered, true), Ok((16_076, 3504)));
+        check!(join_boundary(true, Radio::CreditFiltered, false).is_err());
+        check!(join_boundary(true, Radio::OwnerDebug, true).is_err());
+        let logged = "c1575d1c1e31206e66e4b018adb7a6d5692f8287bc3f60a651dbded3e47ddc72";
+        let quiet = "c1eba1f0732b99aa2d4b00ba5cc38299d3813b519d44e5f0d331d623496fa642";
+        let old = "e03a94212cff5ea731d9591c340b8310e5292a661e412b4dcc0ab95c1933b3f7";
+        let debug = "3f258c5f731be5da035725acd1d0b8851360c46052aeb10c6eaeef50aae17959";
+        let filtered = "560c0800e2f4bb3d42878286893d23f9794543af8d29ac0e29a7afd1f3d13104";
+        for (layout, runner) in [(Radio::CreditDebug, debug), (Radio::CreditFiltered, filtered)] {
+            verify_sync(layout, true, true, runner, logged)?;
+            check!(verify_sync(layout, true, true, runner, old).is_err());
+            check!(verify_sync(layout, true, true, runner, quiet).is_err());
+            check!(verify_sync(layout, true, false, runner, logged).is_err());
+            check!(verify_sync(layout, false, true, runner, logged).is_err());
+            check_eq!(
+                verify_sync(layout, false, true, runner, quiet).is_ok(),
+                layout == Radio::CreditDebug
+            );
+            check!(verify_sync(Radio::OwnerDebug, true, true, runner, logged).is_err());
+            check!(verify_sync(Radio::OwnerFiltered, true, true, runner, logged).is_err());
+        }
+        check!(verify_sync(Radio::CreditDebug, true, true, filtered, logged).is_err());
+        check!(verify_sync(Radio::CreditFiltered, true, true, debug, logged).is_err());
         Ok(())
     }
 
@@ -428,6 +501,43 @@ mod tests {
             index: 0,
             info: 2,
         });
+        Ok(())
+    }
+
+    /// Substitute the prior Join, a filtered stack or a renamed owner into a measured
+    /// row. Keep the staged selection and all other fields fixed.
+    ///
+    /// # Errors
+    /// Return a failure if exact review rejects the measured row or admits any substitution.
+    #[test]
+    fn staged_join_rejects_replaced_code_frame_and_suffix() -> Result<(), String> {
+        let expected = BTreeMap::from([(super::JOIN.to_owned(), join_boundary(true, Radio::CreditDebug, true)?)]);
+        let name = super::JOIN.replace("Cs_", "CsDemo_");
+        for (code, frame, suffix, admitted) in [
+            (16_572, 3496, "", true),
+            (16_464, 3496, "", false),
+            (16_572, 3504, "", false),
+            (16_572, 3496, ".1", false),
+        ] {
+            let mut elf = Elf {
+                data: vec![],
+                segments: vec![],
+                sections: vec![],
+                symbols: vec![],
+            };
+            let mut sizes = BTreeMap::new();
+            measured(
+                &mut elf,
+                &mut sizes,
+                &format!("{name}{suffix}"),
+                0x1007_9038,
+                code,
+                frame,
+            )?;
+            let scope = Scope::new(&elf, &sizes)?;
+            let result = owner::reviewed(&scope, |row| row.contains("radio_task_task"), &expected);
+            check_eq!(result.is_ok(), admitted);
+        }
         Ok(())
     }
 
